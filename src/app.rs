@@ -10,7 +10,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::WindowExt as _;
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
     actions, div, px, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
@@ -110,6 +110,40 @@ impl NoscatApp {
             for toast in toasts {
                 let note = match toast {
                     Toast::Done(text) => Notification::success(text),
+                    Toast::ServiceRemoved(service) => {
+                        let session = session.clone();
+                        // An action turns autohide off; Undo is a chance,
+                        // not a question, so it goes by itself after 5 s.
+                        Notification::info(format!("Stopped offering {}", service.name)).action(move |_, _, cx| {
+                            let note = cx.entity();
+                            let session = session.clone();
+                            let service = service.clone();
+                            Button::new("undo-remove").label("Undo").compact().on_click(move |_, window, cx| {
+                                session.update(cx, |s, cx| s.add_service(service.clone(), cx, |_, _| {}));
+                                note.update(cx, |n, cx| n.dismiss(window, cx));
+                            })
+                        })
+                        .autohide(true)
+                    }
+                    Toast::ForwardStopped(f) => {
+                        let session = session.clone();
+                        Notification::info(format!("Stopped forwarding localhost:{}", f.local_port))
+                            .action(move |_, _, cx| {
+                                let note = cx.entity();
+                                let session = session.clone();
+                                let f = f.clone();
+                                Button::new("undo-stop").label("Undo").compact().on_click(move |_, window, cx| {
+                                    let service = noscat_client::Service {
+                                        name: f.service.clone().unwrap_or_default(),
+                                        port: f.remote_port,
+                                        kind: noscat_client::ServiceKind::Tcp,
+                                    };
+                                    session.update(cx, |s, cx| s.add_service_forward(&f.peer, &service, f.local_port, cx));
+                                    note.update(cx, |n, cx| n.dismiss(window, cx));
+                                })
+                            })
+                            .autohide(true)
+                    }
                     // A failed send waits for the user: Try again sends
                     // the same file (the receiver resumes what it has).
                     Toast::SendFailed { peer, name, path } => {
@@ -177,23 +211,10 @@ impl NoscatApp {
         }
     }
 
-    /// A page's header: its title, the context that belongs to it, and
-    /// the page's own action.
-    fn page_header(&self, tab: Tab, others: usize, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A page's header: its title. (Actions live in the pages' own
+    /// sections, next to what they change.)
+    fn page_header(&self, tab: Tab, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
-        let action = match tab {
-            Tab::Services => Some(
-                Button::new("header-new-forward")
-                    .icon(IconName::Plus)
-                    .label("New forward")
-                    .compact()
-                    .disabled(others == 0)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.services.update(cx, |v, cx| v.open_new_forward(window, cx));
-                    })),
-            ),
-            _ => None,
-        };
         div()
             .flex()
             .flex_row()
@@ -205,8 +226,6 @@ impl NoscatApp {
             .border_b_1()
             .border_color(theme.border)
             .child(crate::ui::page_title(tab.label()))
-            .child(div().flex_1())
-            .children(action)
     }
 
     /// Asks waiting on the user, then terminals members have open here.
@@ -341,8 +360,8 @@ impl Render for NoscatApp {
         let (connected, error, error_action, active, unread, requests, theme_pref, starting, footer_name, reach) = {
             let session = self.session.read(cx);
             (
-                // A restart (reachable toggled, expose started or
-                // stopped) keeps the tabs on screen.
+                // A restart (reachable toggled) keeps the tabs on
+                // screen.
                 session.mode != RunMode::Stopped || session.restarting,
                 session.last_error.clone(),
                 // The fix applies only while its own error is showing.
@@ -649,7 +668,7 @@ impl Render for NoscatApp {
                             .flex_col()
                             .children(strips)
                             .when(connected || active == Tab::Settings, |s| {
-                                s.child(self.page_header(if connected { active } else { Tab::Settings }, known, cx))
+                                s.child(self.page_header(if connected { active } else { Tab::Settings }, cx))
                             })
                             .child(
                                 div().flex_1().min_h_0().child(if connected {

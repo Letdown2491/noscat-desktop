@@ -14,7 +14,7 @@ lives in the noscat workspace (`noscat-core`/`noscat-client`), never in this
 repo.
 
 **Feature contract:** parity with the phase-1 Android client (see the
-noscat-android AGENTS.md), plus the expose/serve extras that are cheap on
+noscat-android AGENTS.md), plus the extras (offering services) that are cheap on
 desktop. Phase 1 scope: mesh join (paste a member's ID, send a join request,
 wait for the invite), Devices roster with presence,
 Chat (conversations, optimistic bubbles, delivered/failed), Files (Received: the
@@ -23,8 +23,8 @@ progress bars both ways), port forwards, Settings (status, device name,
 diagnostics), Disconnect (offline, still a member; the connect screen
 reconnects; immediate, since Connect undoes it) and Forget mesh (leave,
 then delete the device dir and `members.json`; behind a confirm dialog).
-Desktop extras: expose a
-local TCP service, system tray so the node keeps running when the window
+Desktop extras: offer services
+(named local ports, 0.8.0), system tray so the node keeps running when the window
 closes.
 
 ## Non-negotiable rules
@@ -91,7 +91,7 @@ closes.
   badges for unread chats and join requests, and pinned to the bottom
   Invite a device (`devices::open_pairing_dialog`) and Settings; offline,
   only Settings), a 56 px page header per page (title, plus the page's
-  action: Services has New forward), the
+  actions live in the pages' own sections), the
   error strip (full text on hover, plus the `ErrorAction` that fixes it:
   Connect or Open Settings), the active tab's view, and the shortcuts
   (Ctrl+1..5 tabs, Escape closes the conversation or the Devices
@@ -132,7 +132,8 @@ closes.
   instead?"; a device with a mesh sees Offline with Connect),
   `devices` (sections THIS COMPUTER and OTHER DEVICES; this computer's
   row: Rename, Settings with the name focused (`Session::focus_name`);
-  Expose, the Services tab. Other rows: Chat, Send a file, Forward a local
+  Offer a service, the Services tab. Under each device, its services (a
+  link to the Services tab). Other rows: Chat, Send a file,
   port, Share my clipboard (previews the text before sending), always
   visible and on right-click; alone in the mesh, an empty state with
   Invite a device. `open_pairing_dialog` is the shared Invite dialog),
@@ -141,9 +142,14 @@ closes.
   icons; clicking an inbox file opens it; Show in folder over the
   freedesktop FileManager1 interface and Delete as icon buttons; transfer
   state as an icon plus a word; speed and time left on active transfers),
-  `services` (expose, port forwards with a copyable address and a New
-  forward editor with a device picker, opened from the page header or the
-  empty state),
+  `services` (sections that carry their own actions, rows in cards with
+  icon actions and a status ring around the icon: This computer, saved
+  services with Add service and remove with Undo, the ring green while
+  something listens on the port (`Session::live_ports`); In the mesh, a
+  card per member, Copy and Open for web services, Forward for TCP ones,
+  the ring green online and grey offline; Port forwards, the running ones,
+  shown only while any run: a forward starts from a service's Forward,
+  nowhere else, its local port starting as the service's, above 1024),
   `settings` (cards: This computer (name with Saved feedback, Show pairing
   code), Network (reachability, port, the mesh's STUN servers as a
   comma-separated `ip:port` field, device keys), Access (Everyone, then each
@@ -261,16 +267,19 @@ closes.
 - Order: the device list keeps noscat's members() order (this device,
   then by name, then unnamed; presence never reorders). The chat list
   shows every member, latest conversation first, then device order.
-- `Event::Stopped` means a background operation (listener, forward, expose)
+- `Event::Stopped` means a background operation (listener, forward, the services proxy)
   died; the UI must surface it and offer restart. A stopped `node` or
   `listener` drops the client and goes offline, so the connect screen's
   Connect is the restart.
-- Expose is node mode with a bridge (`up(inbox, Some(target))`, shown as
-  `RunMode::Expose`): members' service streams reach the local service
-  while files and chat keep working. Services > Stop restarts without the
-  bridge (`Session::stop_expose`). Swapping while a client runs goes
-  through `Session::restart`, which sets `restarting` so the shell keeps
-  the tabs instead of flashing the connect screen.
+- Services (0.8.0) need no mode: `up` serves this computer's saved
+  services and starts the client's `*.localhost` proxy, and adding or
+  removing one is a client call (`Session::add_service`,
+  `remove_service`), no restart. `Session::services` and `mesh_services`
+  are refreshed after a start and on `Event::ServicesChanged`. There is no
+  expose mode any more (it was `RunMode::Expose`, a bridge to one local
+  service). A restart (reachable toggled) goes through
+  `Session::restart`, which sets `restarting` so the shell keeps the tabs
+  instead of flashing the connect screen.
 - Files dropped on a device row (Devices) or an open conversation (Chat)
   are sent to that device (`ExternalPaths`).
 

@@ -5784,14 +5784,13 @@ dependencies = [
 [[package]]
 name = "noscat-client"
 version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "90c69f96f6fbf9c0d5b5f38dbe95f25da95b3ff7f90fa0e9203d6b9cc1aaf84d"
 dependencies = [
  "noscat-core",
  "nostr 0.45.7",
  "portable-pty",
  "quinn",
  "rand 0.9.5",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -5800,8 +5799,6 @@ dependencies = [
 [[package]]
 name = "noscat-core"
 version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b615ad0decb110a7209c5440b3f5ef37a4265487cc328b567abff4388b3b6638"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305 0.10.1",

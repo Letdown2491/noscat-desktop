@@ -6,7 +6,7 @@ relays, and data goes device to device over FIPS. Built with GPUI (via
 gpui-kit) in pure Rust: no FFI layer, the protocol crate `noscat-client` is
 embedded directly. The UI targets feature parity with the Android client
 (chat, files, port forwards, joining a mesh, terminals on other computers)
-plus the desktop extras (expose/serve, hosting terminals for other devices
+plus the desktop extras (offering services, hosting terminals for other devices
 with per-device access rules, a tray icon that keeps the device running).
 
 <p align="center">
@@ -56,9 +56,9 @@ connection (green connected, amber connecting, red offline; hover it for
 how many devices are connected). **Invite a device**, at the bottom of the
 sidebar, shows this computer's pairing code as a QR, with Copy.
 
-The Devices page lists **This computer** (with **Rename** and **Expose a
+The Devices page lists **This computer** (with **Rename** and **Offer a
 service**) and then **Other devices** by name; being online never moves a
-device. Another device's row has Chat, Send a file, Forward a local port and
+device. Another device's row has Chat, Send a file and
 Share my clipboard (which shows what is on the clipboard before sending it),
 and, on devices that offer one, Open a terminal; all also on right-click. Drop files on a device's row to send them to
 it; the row shows the send's progress and then "Sent". A send that fails
@@ -115,18 +115,33 @@ the removal completes when one next comes online.
 
 ## Services
 
-**Expose** passes members' connections to a service on this computer (for
-example `127.0.0.1:8080`) until you press **Stop**; chat and files keep
-working meanwhile. A **port forward** makes a port on this computer reach the
-service another device shares: start one with **New forward** in the page
-header (pick the
-device and a port) or from a device row, and copy its address from the list.
+**This computer** lists the services this computer offers the mesh: a port
+on this computer with a name (`grafana` on port 3000), web or TCP. **Add
+service** names one; the trash icon stops offering it (with Undo). They are
+served whenever Noscat is connected, and **Access** in Settings decides who
+may connect. The ring around a service's icon is green while something
+listens on its port and amber while nothing does (members would get an
+error page).
+
+**In the mesh** has a card per device with its services (also listed under
+each device on the Devices page); the ring is green while the device is
+online and grey while it is offline. A web service has **Copy address** and
+**Open**, which opens it in the browser at an address like
+`http://grafana.home-server.localhost:7080` (Noscat serves those addresses on
+this computer while it is connected; the browser sends `*.localhost` here by
+itself). A TCP service (SSH, a database) has **Forward**.
+
+A **port forward** makes a port on this computer reach one of a device's
+services, for programs other than a browser (`ssh -p 8022 localhost`, a
+database client): start one with a service's **Forward**; the port starts
+as the service's own (above 1024: 22 becomes 8022). **Port forwards** lists
+the running ones, with Copy address and Stop (with Undo).
 
 ## Keyboard
 
 Ctrl+1 to Ctrl+5 switch between Devices, Chat, Files, Services and
-Settings. Escape closes the open conversation, or the forward and clipboard
-editors on the Devices page. Enter sends a message, saves the device name,
+Settings. Escape closes the open conversation, or the clipboard
+preview on the Devices page. Enter sends a message, saves the device name,
 starts a forward and requests a join.
 
 In a terminal window every key goes to the remote shell, Escape included;
@@ -143,8 +158,8 @@ primary selection, which a middle click pastes.
   `ClientHolder`.
 - `src/mesh.rs`: mesh helpers (prepare, join, members, leave, wipe), the Rust-to-Rust
   counterpart of the upstream `noscat-ffi` crate's `mesh_*` functions.
-- `src/views/`: one module per tab: Devices, Chat, Files, Services (expose,
-  port forwards and inbound files), Settings, and the mesh join flow; plus
+- `src/views/`: one module per tab: Devices, Chat, Files, Services (this
+  computer's services, the mesh's, port forwards), Settings, and the mesh join flow; plus
   the terminal window (`terminal.rs`).
 - `src/state/control.rs`: terminals, access rules and access asks.
 - `scripts/run.sh`: runs the built app in the dev container, for hosts

@@ -35,9 +35,10 @@ pub fn apply_theme(
         ThemePref::Light => Theme::change(ThemeMode::Light, window, cx),
         ThemePref::Dark => Theme::change(ThemeMode::Dark, window, cx),
     }
-    // Toasts sit bottom center, like Android snackbars and GNOME toasts,
-    // high enough to clear the error strip and the chat input row. Set
-    // with every theme change so a theme switch cannot reset it.
+    // Toasts sit bottom right (bottom center was centered on the whole
+    // window, sidebar included, so it sat off the page's middle), high
+    // enough to clear the error strip and the chat input row. Set with
+    // every theme change so a theme switch cannot reset it.
     // One accent across the app: primary buttons, the send button,
     // switches and focus rings use the same blue as sent bubbles and
     // badges (the stock dark theme's primary is near white).
@@ -57,8 +58,9 @@ pub fn apply_theme(
         theme.ring = blue();
         // `switch` is the off track; on already uses `primary`.
         let toasts = &mut theme.notification;
-        toasts.placement = gpui_kit::gpui::Anchor::BottomCenter;
+        toasts.placement = gpui_kit::gpui::Anchor::BottomRight;
         toasts.margins.bottom = gpui_kit::gpui::px(72.);
+        toasts.margins.right = gpui_kit::gpui::px(16.);
     });
 }
 
@@ -341,15 +343,23 @@ pub struct Forward {
     pub id: u64,
     pub peer: String,
     pub local_port: u16,
+    /// The member's service it reaches, by name; `None` for its default
+    /// service.
+    #[serde(default)]
+    pub service: Option<String>,
+    /// The member's port it reaches (0: its default service), so Undo
+    /// after Stop can start it again.
+    #[serde(default)]
+    pub remote_port: u16,
 }
 
-/// How the connection is running. `up` node mode covers chat, inbound files,
-/// and presence; expose swaps the listener role (one UDP port, one role).
+/// How the connection is running. `up` node mode covers chat, inbound
+/// files, presence and this computer's services (0.8.0 serves them
+/// whenever the device runs: there is no separate expose mode).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunMode {
     Stopped,
     Node,
-    Expose,
 }
 
 /// How long after starting an online member without a connection reads
@@ -401,8 +411,18 @@ pub struct Session {
     pub window_active: bool,
     /// Last error text to surface in the connection chip and diagnostics.
     pub last_error: Option<String>,
-    /// The local TCP service exposed to peers, when mode is Expose.
-    pub expose_target: Option<String>,
+    /// This computer's saved services (0.8.0).
+    pub services: Vec<noscat_client::Service>,
+    /// Every member's services with the URL that opens each here, members
+    /// in roster order (this computer's own included).
+    pub mesh_services: Vec<noscat_client::MeshService>,
+    /// The port the client's services proxy listens on (`None` while it
+    /// is not running): this computer's own services' addresses.
+    pub proxy_port: Option<u16>,
+    /// Ports of this computer's services that something listens on (a
+    /// loopback connect answered), checked every few seconds: a service
+    /// with nothing behind it shows as not running.
+    pub live_ports: std::collections::HashSet<u16>,
     /// The action that fixes `last_error`, with the error text it belongs
     /// to: the shell offers it only while that error is the one showing.
     pub error_action: Option<(ErrorAction, String)>,
@@ -414,11 +434,11 @@ pub struct Session {
     pub focus_name: bool,
     /// A forget (leave, then wipe the device) is running.
     pub forgetting: bool,
-    /// A start (node or expose) is running in the background; blocks
+    /// A start is running in the background; blocks
     /// duplicate starts.
     pub starting: bool,
-    /// A running device is being restarted (reachable toggled, expose
-    /// started or stopped): the shell keeps showing the tabs meanwhile
+    /// A running device is being restarted (reachable toggled): the shell
+    /// keeps showing the tabs meanwhile
     /// instead of flashing the connect screen.
     pub restarting: bool,
     /// When the running client started: online members without a
@@ -463,7 +483,10 @@ impl Session {
             join_requests: Vec::new(),
             window_active: true,
             last_error,
-            expose_target: None,
+            services: Vec::new(),
+            mesh_services: Vec::new(),
+            proxy_port: None,
+            live_ports: Default::default(),
             error_action: None,
             toasts: Vec::new(),
             focus_name: false,
@@ -477,6 +500,7 @@ impl Session {
         session.sync_roster(cx);
         session.spawn_sync_timer(cx);
         session.spawn_network_watch(cx);
+        session.spawn_port_watch(cx);
         // Auto-connect, like the Android foreground service coming up on
         // boot: persisted membership means the device already belongs to
         // the mesh, so relaunching goes straight to node mode.
@@ -534,6 +558,29 @@ impl Session {
     /// advertising fall out of "online" when their advert's hour is up).
     /// Harmless if respawned: a listener restart starts a fresh one, and
     /// a tick with no client does nothing.
+    /// Every 5 seconds, for the life of the app: which of this computer's
+    /// services answer on loopback. Cheap (a connect per service, none
+    /// when there are none).
+    fn spawn_port_watch(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let ports: Vec<u16> =
+                    this.update(cx, |s, _| s.services.iter().map(|s| s.port).collect()).unwrap_or_default();
+                if !ports.is_empty() {
+                    let live = cx.background_executor().spawn(async move { listening(&ports) }).await;
+                    let _ = this.update(cx, |s, cx| {
+                        if s.live_ports != live {
+                            s.live_ports = live;
+                            cx.notify();
+                        }
+                    });
+                }
+                cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+            }
+        })
+        .detach();
+    }
+
     fn spawn_presence_timer(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -556,27 +603,12 @@ impl Session {
         self.schedule_start(StartKind::Node(None), cx);
     }
 
-    /// Start expose mode: publish a local TCP service to peers. Exclusive
-    /// with node mode (one UDP port, one role), like `noscat expose`.
-    pub fn start_expose(&mut self, target: std::net::SocketAddr, cx: &mut Context<Self>) {
-        if self.mode == RunMode::Expose || self.starting {
-            return;
-        }
-        // A running node holds the device dir: swap roles through a restart.
-        if self.client.is_some() {
-            self.restart(Some(target), cx);
-        } else {
-            self.schedule_start(StartKind::Node(Some(target)), cx);
-        }
-    }
-
     /// Kick off a start on the background executor: `Client::start` and the
     /// up/expose calls block for seconds on relay fetches, and the main
     /// thread never blocks (AGENTS.md). The result lands as a state update.
     fn schedule_start(&mut self, kind: StartKind, cx: &mut Context<Self>) {
         self.starting = true;
         let StartKind::Node(bridge) = kind;
-        let exposing = bridge.map(|to| to.to_string());
         cx.notify();
         let config = ClientConfig {
             // Same identity the mesh helpers use: one device, one npub.
@@ -608,13 +640,10 @@ impl Session {
                             let events: Receiver<Event> =
                                 client.events().expect("fresh client has events");
                             let npub = client.npub().to_string();
-                            // `up` with a bridge target is node mode that
-                            // also passes members' service streams to the
-                            // local service: files and chat keep working
-                            // while a service is exposed.
+                            // `up` also starts the services proxy: members'
+                            // web services open in the browser here.
                             client.up(paths::inbox_dir(), bridge)?;
-                            let mode = if bridge.is_some() { RunMode::Expose } else { RunMode::Node };
-                            Ok((client, npub, events, mode))
+                            Ok((client, npub, events, RunMode::Node))
                         }
                         .await;
                     outcome
@@ -625,12 +654,12 @@ impl Session {
                 s.restarting = false;
                 match started {
                     Ok((client, npub, events, mode)) => {
-                        s.expose_target = exposing;
                         s.client = Some(client);
                         s.my_npub = Some(npub);
                         s.mode = mode;
                         s.pump_events(events, cx);
                         s.after_start(cx);
+                        s.refresh_services(cx);
                         s.connected_at = Some(std::time::Instant::now());
                         // Re-render when the grace ends, so a member still
                         // unreachable then turns amber.
@@ -694,34 +723,16 @@ impl Session {
         if let Err(e) = self.settings.store() {
             self.last_error = Some(format!("could not save settings: {e}"));
         }
-        let mode = self.mode;
-        if mode == RunMode::Stopped {
+        if self.mode == RunMode::Stopped {
             cx.notify();
             return;
         }
-        let expose = match mode {
-            RunMode::Expose => self
-                .expose_target
-                .as_deref()
-                .and_then(|t| t.parse::<std::net::SocketAddr>().ok()),
-            _ => None,
-        };
-        self.restart(expose, cx);
-    }
-
-    /// Stop exposing: the device goes back to node mode (chat, files,
-    /// presence), which expose had replaced.
-    pub fn stop_expose(&mut self, cx: &mut Context<Self>) {
-        if self.mode != RunMode::Expose || self.starting {
-            return;
-        }
-        self.restart(None, cx);
+        self.restart(cx);
     }
 
     /// Drop the running client, wait for it to release the device dir and
-    /// its port, then start again: exposing `expose` when given, otherwise
-    /// in node mode.
-    fn restart(&mut self, expose: Option<std::net::SocketAddr>, cx: &mut Context<Self>) {
+    /// its port, then start again.
+    fn restart(&mut self, cx: &mut Context<Self>) {
         self.restarting = true;
         self.client = None;
         self.control_stopped();
@@ -743,10 +754,7 @@ impl Session {
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.starting = false;
-                match expose {
-                    Some(target) => s.start_expose(target, cx),
-                    None => s.start_node(cx),
-                }
+                s.start_node(cx);
             });
         })
         .detach();
@@ -762,7 +770,7 @@ impl Session {
             d.connected = false;
         }
         self.mode = RunMode::Stopped;
-        self.expose_target = None;
+        self.mesh_services.clear();
         cx.notify();
     }
 
@@ -822,7 +830,8 @@ impl Session {
                 let _ = std::fs::remove_file(paths::transfers_file());
                 s.forwards.clear();
                 s.join_requests.clear();
-                s.expose_target = None;
+                s.services.clear();
+                s.mesh_services.clear();
                 s.listen_port = None;
                 s.tab = Tab::Devices;
                 s.settings.mesh_name = None;
@@ -1078,22 +1087,108 @@ impl Session {
         }
     }
 
-    /// Forward a local TCP port to the peer's service. `forward` returns
-    /// the id (client 0.4.0) the confirming `Event::ForwardStopped` carries.
-    pub fn add_forward(&mut self, peer: &str, local_port: u16, cx: &mut Context<Self>) {
+    /// Forward a local TCP port to one of a member's services (SSH, a
+    /// database, or a web one for a non-browser client). `forward_port`
+    /// returns the id the confirming `Event::ForwardStopped` carries.
+    pub fn add_service_forward(
+        &mut self,
+        peer: &str,
+        service: &noscat_client::Service,
+        local_port: u16,
+        cx: &mut Context<Self>,
+    ) {
         let Some(client) = self.client.clone() else {
             return;
         };
-        let id = client.forward(peer, format!("127.0.0.1:{local_port}").parse().unwrap());
-        self.forwards.push(Forward { id, peer: peer.to_string(), local_port });
+        let id = client.forward_port(peer, format!("127.0.0.1:{local_port}").parse().unwrap(), service.port);
+        self.forwards.push(Forward {
+            id,
+            peer: peer.to_string(),
+            local_port,
+            service: Some(service.name.clone()),
+            remote_port: service.port,
+        });
         cx.notify();
+    }
+
+    /// Read this computer's services and every member's again (after a
+    /// start, on `ServicesChanged`, after an add or remove).
+    pub fn refresh_services(&mut self, cx: &mut Context<Self>) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let (own, all, proxy) = cx
+                .background_executor()
+                .spawn(async move { (client.services(), client.mesh_services(), client.proxy_port()) })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                s.services = own;
+                s.mesh_services = all;
+                s.proxy_port = proxy;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Offer a local port to members by name. `done` gets the error text
+    /// for the form (a bad name, a taken port), `None` on success.
+    pub fn add_service(
+        &mut self,
+        service: noscat_client::Service,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(Option<String>, &mut gpui_kit::gpui::App) + 'static,
+    ) {
+        let Some(client) = self.client.clone() else {
+            done(Some("Connect first".into()), cx);
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let name = service.name.clone();
+            let res = cx.background_executor().spawn(async move { client.add_service(service) }).await;
+            let _ = this.update(cx, |s, cx| {
+                if res.is_ok() {
+                    s.toasts.push(Toast::Done(format!("Members now see {name}")));
+                }
+                s.refresh_services(cx);
+                done(res.err().map(|e| e.to_string()), cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Stop offering a service; the toast offers Undo (adding it again).
+    pub fn remove_service(&mut self, service: noscat_client::Service, cx: &mut Context<Self>) {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let name = service.name.clone();
+            let res = cx.background_executor().spawn(async move { client.remove_service(&name) }).await;
+            let _ = this.update(cx, |s, cx| {
+                match res {
+                    Ok(_) => s.toasts.push(Toast::ServiceRemoved(service)),
+                    Err(e) => s.last_error = Some(format!("could not remove the service: {e}")),
+                }
+                s.refresh_services(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Stop a forward: the accept loop ends, live connections finish. The
     /// row stays until the confirming `Event::ForwardStopped` arrives.
+    /// Stop a forward; the toast offers Undo (the same forward again: open
+    /// connections through it are gone either way).
     pub fn stop_forward(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(client) = self.client.clone() {
             client.cancel_forward(id);
+            if let Some(f) = self.forwards.iter().find(|f| f.id == id).filter(|f| f.remote_port != 0) {
+                self.toasts.push(Toast::ForwardStopped(f.clone()));
+            }
             cx.notify();
         }
     }
@@ -1305,6 +1400,7 @@ impl Session {
             Event::TunnelUp { .. } => {}
             Event::TunnelClosed { .. } => {}
             Event::MeshJoined { .. } | Event::Roster { .. } => self.sync_roster(cx),
+            Event::ServicesChanged => self.refresh_services(cx),
             Event::MemberSeen { peer, name } => {
                 // The advert carries the member's current name: a rename
                 // shows everywhere now, not at the next roster sync.
@@ -1550,13 +1646,17 @@ impl Session {
     }
 }
 
-/// A short message the shell shows as a bottom-center toast.
+/// A short message the shell shows as a toast (bottom right).
 #[derive(Debug, Clone)]
 pub enum Toast {
     /// A confirmation that goes away by itself.
     Done(String),
     /// A send failed: stays until dismissed, with Try again.
     SendFailed { peer: String, name: String, path: PathBuf },
+    /// A service was removed: Undo offers it again.
+    ServiceRemoved(noscat_client::Service),
+    /// The user stopped a forward: Undo starts it again.
+    ForwardStopped(Forward),
 }
 
 /// What fixes an error, offered next to it in the shell's error strip.
@@ -1569,9 +1669,20 @@ pub enum ErrorAction {
 }
 
 /// How a client starts; it ends in `Listening` events.
+/// The ports among `ports` that accept a connection on loopback.
+fn listening(ports: &[u16]) -> std::collections::HashSet<u16> {
+    let timeout = std::time::Duration::from_millis(300);
+    ports
+        .iter()
+        .copied()
+        .filter(|p| std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], *p).into(), timeout).is_ok())
+        .collect()
+}
+
 enum StartKind {
-    /// `up()` node mode; with a target, members' service streams are
-    /// bridged to that local TCP service (exposing it).
+    /// `up()` node mode; with a target, members' default-service streams
+    /// are bridged to that local TCP service (unused since 0.8.0's named
+    /// services, kept for the call's shape).
     Node(Option<std::net::SocketAddr>),
 }
 

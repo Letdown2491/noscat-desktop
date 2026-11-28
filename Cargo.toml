@@ -94,3 +94,9 @@ notify-rust = { version = "~4.11", default-features = false, features = ["z"] }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Temporary, during 0.8.0's development: build against the local noscat
+# checkout beside this one (/noscat in the container). Removed at release.
+[patch.crates-io]
+noscat-client = { path = "../noscat/crates/noscat-client" }
+noscat-core = { path = "../noscat/crates/noscat-core" }

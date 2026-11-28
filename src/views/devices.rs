@@ -1,11 +1,11 @@
 //! Devices tab: the mesh roster with presence dots and per-row actions
-//! (chat, send file, forward a local port, share the clipboard), matching
+//! (chat, send file, share the clipboard, a terminal), matching
 //! the Android device list. This computer's own row carries the actions
-//! about itself: invite a device, rename, expose a service. Join requests
+//! about itself: invite a device, rename, offer a service. Members' services
+//! show under their presence (0.8.0). Join requests
 //! sit on top. Files dropped on a row are sent to that device.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
@@ -14,7 +14,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, img, px, AnyElement, AppContext as _, ClipboardItem, Context, Entity, ExternalPaths,
+    div, img, px, AnyElement, ClipboardItem, Context, Entity, ExternalPaths,
     InteractiveElement as _,
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window,
@@ -104,13 +104,6 @@ pub fn open_pairing_dialog(session: &Entity<Session>, window: &mut Window, cx: &
 
 pub struct DevicesView {
     session: Entity<Session>,
-    /// The device whose forward editor is open, if any. Forwarding needs a
-    /// local port, so the row expands an inline editor, like the Android
-    /// dialog.
-    forward_peer: Option<String>,
-    forward_port: Option<Entity<InputState>>,
-    /// Inline validation error for the open forward editor.
-    forward_error: Option<String>,
     /// The clipboard waiting for its send confirmation: (device, text).
     /// Clipboards often hold passwords, so the text is previewed first.
     clip: Option<(String, String)>,
@@ -120,18 +113,12 @@ impl DevicesView {
     pub fn new(session: Entity<Session>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
         Self {
             session,
-            forward_peer: None,
-            forward_port: None,
-            forward_error: None,
             clip: None,
         }
     }
 
     /// Close the inline editors (Escape, or another action on a row).
     pub fn close_editors(&mut self, cx: &mut Context<Self>) {
-        self.forward_peer = None;
-        self.forward_port = None;
-        self.forward_error = None;
         self.clip = None;
         cx.notify();
     }
@@ -159,38 +146,6 @@ impl DevicesView {
         }
         self.clip = Some((npub.to_string(), text));
         cx.notify();
-    }
-
-    fn open_forward_editor(&mut self, npub: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_editors(cx);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 8080"));
-        // Enter starts the forward.
-        cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. }) {
-                this.start_forward(cx);
-            }
-        })
-        .detach();
-        input.update(cx, |i, cx| i.focus(window, cx));
-        self.forward_peer = Some(npub);
-        self.forward_port = Some(input);
-        cx.notify();
-    }
-
-    fn start_forward(&mut self, cx: &mut Context<Self>) {
-        let (Some(npub), Some(port)) = (self.forward_peer.clone(), self.forward_port.clone()) else {
-            return;
-        };
-        match port.read(cx).value().trim().parse::<u16>() {
-            Ok(port) if port > 0 => {
-                self.close_editors(cx);
-                self.session.update(cx, |s, cx| s.add_forward(&npub, port, cx));
-            }
-            _ => {
-                self.forward_error = Some("Enter a port number, e.g. 8080".into());
-                cx.notify();
-            }
-        }
     }
 
     /// Open the portal file picker in the background and start the transfer.
@@ -307,7 +262,7 @@ impl DevicesView {
                 Button::new("self-expose")
                     .icon(IconName::Server)
                     .ghost()
-                    .tooltip("Expose a service on this computer")
+                    .tooltip("Offer a service on this computer")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.session.update(cx, |s, cx| s.set_tab(Tab::Services, cx));
                     })),
@@ -366,16 +321,6 @@ impl DevicesView {
                     })),
             )
             .child(
-                Button::new(SharedString::from(format!("forward-{npub}")))
-                    .icon(IconName::ArrowLeftRight)
-                    .ghost()
-                    .tooltip("Forward a local port to its shared service")
-                    .on_click(cx.listener({
-                        let npub = npub.to_string();
-                        move |this, _, window, cx| this.open_forward_editor(npub.clone(), window, cx)
-                    })),
-            )
-            .child(
                 Button::new(SharedString::from(format!("clipboard-{npub}")))
                     .icon(IconName::ClipboardCopy)
                     .ghost()
@@ -392,49 +337,6 @@ impl DevicesView {
     fn open_terminal(&mut self, npub: &str, cx: &mut Context<Self>) {
         let name = self.session.read(cx).peer_name(npub);
         crate::views::terminal::open(self.session.clone(), npub.to_string(), name, cx);
-    }
-
-    /// The inline forward editor under a row.
-    fn forward_editor(&self, name: &str, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme().clone();
-        let port = self.forward_port.clone().expect("editor has an input");
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .pt_2()
-            .pl(px(48.))
-            .child(
-                Label::new(format!(
-                    "Choose a port on this computer; connecting to it reaches the service {name} shares."
-                ))
-                .text_sm()
-                .text_color(theme.muted_foreground),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(div().w_24().child(Input::new(&port)))
-                    .child(
-                        Button::new("start-forward")
-                            .label("Start forward")
-                            .compact()
-                            .primary()
-                            .on_click(cx.listener(|this, _, _, cx| this.start_forward(cx))),
-                    )
-                    .child(
-                        Button::new("cancel-forward")
-                            .label("Cancel")
-                            .compact()
-                            .on_click(cx.listener(|this, _, _, cx| this.close_editors(cx))),
-                    ),
-            )
-            .children(self.forward_error.clone().map(|err| {
-                Label::new(err).text_sm().text_color(palette::danger())
-            }))
     }
 
     /// The clipboard confirmation under a row: a preview, Send, Cancel.
@@ -508,6 +410,11 @@ impl Render for DevicesView {
         let up = session.mode != RunMode::Stopped;
         let mut presences: std::collections::HashMap<String, (Presence, String)> =
             roster.iter().map(|d| (d.npub.clone(), session.presence_of(d))).collect();
+        // Each member's service names (0.8.0), shown under its presence.
+        let mut services: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+        for m in &session.mesh_services {
+            services.entry(m.npub.clone()).or_default().push(m.service.name.clone());
+        }
         // Send progress per device, built while the session is borrowed.
         let mut statuses: std::collections::HashMap<String, AnyElement> = roster
             .iter()
@@ -565,7 +472,6 @@ impl Render for DevicesView {
             let npub = device.npub.clone();
             let name = device.display_name();
             let is_self = Some(&npub) == my_npub.as_ref();
-            let forward_open = self.forward_peer.as_deref() == Some(npub.as_str());
             let clip = self.clip.clone().filter(|(peer, _)| *peer == npub).map(|(_, text)| text);
             // Green: data reaches it now. Amber: its advert arrives but
             // nothing connects. Grey: offline. This device is green while
@@ -593,6 +499,24 @@ impl Render for DevicesView {
                         .tooltip(|window, cx| Tooltip::new(UNREACHABLE_HELP).build(window, cx))
                 });
 
+            // Its services, as a link to the Services tab where they open.
+            let services_line = services.remove(&npub).map(|names| {
+                div()
+                    .id(SharedString::from(format!("services-{npub}")))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .text_color(theme.muted_foreground)
+                    .cursor_pointer()
+                    .child(Icon::new(IconName::Server).with_size(px(13.)))
+                    .child(Label::new(names.join(", ")).text_sm().truncate())
+                    .tooltip(|window, cx| Tooltip::new("Open them in Services").build(window, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.session.update(cx, |s, cx| s.set_tab(Tab::Services, cx));
+                    }))
+            });
+
             let headline = div()
                 .flex()
                 .flex_row()
@@ -605,7 +529,8 @@ impl Render for DevicesView {
                         .flex_col()
                         .min_w_0()
                         .child(crate::ui::name(name.clone()).truncate())
-                        .child(presence_line),
+                        .child(presence_line)
+                        .children(services_line),
                 );
             let right = if is_self {
                 self.self_actions(cx).into_any_element()
@@ -626,9 +551,6 @@ impl Render for DevicesView {
             // Sends to this device: aligned under its name.
             if let Some(status) = statuses.remove(&npub) {
                 row = row.child(div().pl(px(48.)).pt_2().max_w(px(420.)).child(status));
-            }
-            if forward_open {
-                row = row.child(self.forward_editor(&name, cx));
             }
             if let Some(text) = clip {
                 row = row.child(self.clip_confirm(&npub, &name, &text, cx));
@@ -667,9 +589,6 @@ impl Render for DevicesView {
                         };
                         menu.item(item("Chat", |this, npub, _, cx| this.open_chat(npub, cx)))
                             .item(item("Send a file...", |this, npub, _, cx| this.pick_and_send_file(npub, cx)))
-                            .item(item("Forward a local port...", |this, npub, window, cx| {
-                                this.open_forward_editor(npub.to_string(), window, cx)
-                            }))
                             .item(item("Share my clipboard...", |this, npub, _, cx| this.preview_clipboard(npub, cx)))
                             .when(control, |m| m.item(item("Open a terminal", |this, npub, _, cx| this.open_terminal(npub, cx))))
                     }

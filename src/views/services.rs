@@ -1,321 +1,699 @@
-//! Services tab (desktop extra): expose a local TCP service to members
-//! (node mode with a bridge, so files and chat keep working), and the port
-//! forwards: each one makes a port on this computer reach the service
-//! another device shares. Forwards start here or from a device row.
+//! Services tab (0.8.0). THIS COMPUTER: the services this computer offers
+//! the mesh by name (a local port each, web or TCP), each with the address
+//! members open it at; Add service (page header) opens a form on top.
+//! IN THE MESH: every other member's services, grouped by member, with
+//! Open and Copy for web ones (the client's proxy serves them at
+//! `*.localhost` addresses) and Forward for TCP ones; an offline member's
+//! stay listed, greyed. PORT FORWARDS: each makes a port on this computer
+//! reach a member's service. Rows match the Files list: an icon, two
+//! lines, actions on the right.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
+use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, px, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, px, AnyElement, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_kit_assets::IconName;
+use noscat_client::{MeshService, Service, ServiceKind};
 
 use crate::palette;
 use crate::state::{RunMode, Session};
 
+/// The Add service form, open on top of THIS COMPUTER.
+struct AddForm {
+    name: Entity<InputState>,
+    port: Entity<InputState>,
+    tcp: bool,
+    error: Option<String>,
+    busy: bool,
+}
+
+/// The port on this computer a forward to `remote` starts with: the same
+/// number (`localhost:5432` reaches the database), moved above 1024 when
+/// it is a privileged one (22 becomes 8022, 80 becomes 8080).
+fn local_port_for(remote: u16) -> u16 {
+    if remote < 1024 { remote + 8000 } else { remote }
+}
+
 pub struct ServicesView {
     session: Entity<Session>,
-    expose_target: Entity<InputState>,
-    /// Inline validation error for the expose target field.
-    error: Option<String>,
-    /// The New forward editor: its port field, the chosen device, and its
-    /// validation error. `None` while closed.
-    new_forward: Option<(Entity<InputState>, Option<String>, Option<String>)>,
-    /// The forward whose address was just copied.
-    copied: Option<u64>,
+    add: Option<AddForm>,
+    /// The Forward editor under a member's TCP service: (member npub,
+    /// service name), its local port field and validation error.
+    service_forward: Option<(String, String, Entity<InputState>, Option<String>)>,
+    /// What was just copied (an address), for the check mark.
+    copied: Option<String>,
 }
 
 impl ServicesView {
-    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let expose_target = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("local service, e.g. 127.0.0.1:8080")
-        });
-        cx.subscribe_in(&expose_target, window, |this, _, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. }) {
-                this.expose(cx);
-            }
-        })
-        .detach();
-        Self {
-            session,
-            expose_target,
-            error: None,
-            new_forward: None,
-            copied: None,
-        }
+    pub fn new(session: Entity<Session>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        Self { session, add: None, service_forward: None, copied: None }
     }
 
-    fn expose(&mut self, cx: &mut Context<Self>) {
-        let target = self.expose_target.read(cx).value().trim().to_string();
-        match target.parse::<std::net::SocketAddr>() {
-            Ok(addr) => {
-                self.error = None;
-                self.session.update(cx, |s, cx| s.start_expose(addr, cx));
-            }
-            Err(_) => self.error = Some("Use ip:port, e.g. 127.0.0.1:8080".into()),
-        }
-        cx.notify();
-    }
-
-    /// Open the New forward editor (the page header's button).
-    pub fn open_new_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.new_forward.is_some() {
+    /// Open the Add service form (the page header's button).
+    pub fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.add.is_some() {
             return;
         }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 8080"));
-        cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. }) {
-                this.start_new_forward(cx);
-            }
-        })
-        .detach();
-        self.new_forward = Some((input, None, None));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. grafana"));
+        let port = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 3000"));
+        for input in [&name, &port] {
+            cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| match ev {
+                InputEvent::PressEnter { .. } => this.add_service(cx),
+                // The address preview follows the name.
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            })
+            .detach();
+        }
+        name.update(cx, |i, cx| i.focus(window, cx));
+        self.add = Some(AddForm { name, port, tcp: false, error: None, busy: false });
         cx.notify();
     }
 
-    fn start_new_forward(&mut self, cx: &mut Context<Self>) {
-        let Some((input, peer, _)) = self.new_forward.clone() else { return };
-        let port = input.read(cx).value().trim().parse::<u16>().ok().filter(|p| *p > 0);
-        let error = match (&peer, port) {
-            (None, _) => Some("Choose a device".to_string()),
-            (_, None) => Some("Enter a port number, e.g. 8080".to_string()),
-            (Some(peer), Some(port)) => {
-                let peer = peer.clone();
-                self.new_forward = None;
-                self.session.update(cx, |s, cx| s.add_forward(&peer, port, cx));
-                None
-            }
-        };
-        if let (Some(error), Some(editor)) = (error, self.new_forward.as_mut()) {
-            editor.2 = Some(error);
+    fn add_service(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.add.as_mut() else { return };
+        if form.busy {
+            return;
         }
+        let name = form.name.read(cx).value().trim().to_lowercase();
+        if let Err(e) = noscat_core::services::check_name(&name) {
+            form.error = Some(if name.is_empty() {
+                "Give the service a name, e.g. grafana".to_string()
+            } else {
+                short_name_error(&e)
+            });
+            cx.notify();
+            return;
+        }
+        let Some(port) = form.port.read(cx).value().trim().parse::<u16>().ok().filter(|p| *p > 0) else {
+            form.error = Some("Enter the port it listens on, e.g. 3000".into());
+            cx.notify();
+            return;
+        };
+        let kind = if form.tcp { ServiceKind::Tcp } else { ServiceKind::Web };
+        form.error = None;
+        form.busy = true;
+        cx.notify();
+        let view = cx.entity().downgrade();
+        self.session.update(cx, |s, cx| {
+            s.add_service(Service { name, port, kind }, cx, move |error, cx| {
+                let _ = view.update(cx, |v, cx| {
+                    match error {
+                        // Done: the form closes, the row appears.
+                        None => v.add = None,
+                        Some(e) => {
+                            if let Some(form) = v.add.as_mut() {
+                                form.busy = false;
+                                form.error = Some(e);
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
+    fn open_service_forward(&mut self, npub: &str, service: &Service, window: &mut Window, cx: &mut Context<Self>) {
+        let input =
+            cx.new(|cx| InputState::new(window, cx).default_value(local_port_for(service.port).to_string()));
+        cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                this.start_service_forward(cx);
+            }
+        })
+        .detach();
+        input.update(cx, |i, cx| i.focus(window, cx));
+        self.service_forward = Some((npub.to_string(), service.name.clone(), input, None));
+        cx.notify();
+    }
+
+    fn start_service_forward(&mut self, cx: &mut Context<Self>) {
+        let Some((npub, name, input, _)) = self.service_forward.clone() else { return };
+        let Some(port) = input.read(cx).value().trim().parse::<u16>().ok().filter(|p| *p > 0) else {
+            if let Some(f) = self.service_forward.as_mut() {
+                f.3 = Some("Enter a port number on this computer, e.g. 2222".into());
+            }
+            cx.notify();
+            return;
+        };
+        let service = self
+            .session
+            .read(cx)
+            .mesh_services
+            .iter()
+            .find(|m| m.npub == npub && m.service.name == name)
+            .map(|m| m.service.clone());
+        if let Some(service) = service {
+            self.session.update(cx, |s, cx| s.add_service_forward(&npub, &service, port, cx));
+        }
+        self.service_forward = None;
+        cx.notify();
+    }
+
+    fn copy(&mut self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        self.copied = Some(text);
         cx.notify();
     }
 }
 
-impl Render for ServicesView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let session = self.session.read(cx);
+/// The client's name error, shortened for a form.
+fn short_name_error(e: &str) -> String {
+    if e.contains("needs a letter") {
+        "Use a name with a letter in it (a number alone names a port)".into()
+    } else {
+        "Use lowercase letters, digits and dashes: it becomes part of a web address".into()
+    }
+}
+
+/// An address fit to show: never one naming a device by its key, only by
+/// its name (such an address still opens and copies).
+fn shown(url: &str) -> Option<String> {
+    let bare = url.strip_prefix("http://").unwrap_or(url);
+    (!bare.contains("npub1")).then(|| bare.to_string())
+}
+
+/// The address members open one of this computer's web services at.
+fn own_url(service: &str, device: &str, proxy: Option<u16>) -> Option<String> {
+    let label = noscat_core::services::url_label(device)?;
+    Some(format!("http://{service}.{label}.localhost:{}", proxy?))
+}
+
+fn kind_icon(kind: ServiceKind) -> IconName {
+    match kind {
+        ServiceKind::Web => IconName::Globe,
+        ServiceKind::Tcp => IconName::Cable,
+    }
+}
+
+/// A row's state: the halo's colour around its icon, and the same in
+/// words on hover (colour alone does not reach everyone), like the
+/// sidebar's logo.
+struct State {
+    color: Hsla,
+    words: String,
+}
+
+/// A list row: the icon in its state halo, a name over a detail line,
+/// then icon actions.
+#[allow(clippy::too_many_arguments)]
+fn row(
+    id: impl Into<SharedString>,
+    icon: IconName,
+    state: State,
+    title: String,
+    detail: String,
+    detail_color: Hsla,
+    dim: bool,
+    actions: AnyElement,
+    muted: Hsla,
+) -> gpui_kit::gpui::Stateful<gpui_kit::gpui::Div> {
+    let id: SharedString = id.into();
+    let words = state.words;
+    div()
+        .id(id.clone())
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .py_3()
+        .when(dim, |d| d.opacity(0.55))
+        .child(
+            div()
+                .id(SharedString::from(format!("{id}-state")))
+                .flex_shrink_0()
+                .p(px(4.))
+                .rounded_full()
+                .border_2()
+                .border_color(state.color)
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words.clone()).build(window, cx))
+                .child(Icon::new(icon).with_size(px(16.)).text_color(muted)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .flex_1()
+                .min_w_0()
+                .child(Label::new(title).font_weight(FontWeight::MEDIUM))
+                .child(Label::new(detail).text_sm().truncate().text_color(detail_color)),
+        )
+        .child(actions)
+}
+
+/// An icon action with its name on hover.
+fn icon_button(id: String, icon: IconName, tip: &'static str) -> Button {
+    Button::new(SharedString::from(id)).icon(icon).ghost().compact().tooltip(tip)
+}
+
+/// A rounded, bordered group of rows with dividers between them.
+fn card(rows: Vec<AnyElement>, border: Hsla) -> impl IntoElement {
+    let mut card = div().flex().flex_col().rounded(px(10.)).border_1().border_color(border).overflow_hidden();
+    for (i, r) in rows.into_iter().enumerate() {
+        card = card.child(div().when(i > 0, |d| d.border_t_1().border_color(border)).child(r));
+    }
+    card
+}
+
+/// A section's title with its action on the right.
+fn section(title: &'static str, action: Option<AnyElement>, muted: Hsla) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .h(px(32.))
+        .mt_5()
+        .mb_1()
+        .child(crate::ui::section_label(title, muted))
+        .child(div().flex_1())
+        .children(action)
+}
+
+/// An empty section: one quiet line in the section's card, so the page
+/// keeps one rhythm.
+fn hint(text: &'static str, border: Hsla, muted: Hsla) -> impl IntoElement {
+    card(vec![div().px_4().py_3().child(Label::new(text).text_sm().text_color(muted)).into_any_element()], border)
+}
+
+impl ServicesView {
+    fn copy_button(&self, id: String, url: &str, cx: &mut Context<Self>) -> Button {
+        let copied = self.copied.as_deref() == Some(url);
+        let url = url.to_string();
+        icon_button(id, if copied { IconName::Check } else { IconName::Copy }, "Copy address")
+            .on_click(cx.listener(move |this, _, _, cx| this.copy(url.clone(), cx)))
+    }
+
+    fn open_button(id: String, url: String, enabled: bool, cx: &mut Context<Self>) -> Button {
+        icon_button(id, IconName::ExternalLink, "Open in the browser")
+            .disabled(!enabled)
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
+    }
+
+    fn add_form(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let form = self.add.as_ref()?;
         let theme = cx.theme().clone();
-        let exposing = session.mode == RunMode::Expose;
-        let starting = session.starting;
-
-        // Expose: while serving, what is served and Stop; otherwise the
-        // target field and Expose.
-        let body = if let (true, Some(target)) = (exposing, session.expose_target.clone()) {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(div().rounded_full().size(px(8.)).bg(palette::success()).flex_shrink_0())
-                .child(Label::new(format!("Serving {target} to the mesh")).flex_1())
-                .child(
-                    Button::new("stop-expose")
-                        .icon(IconName::Square)
-                        .label(if starting { "Stopping..." } else { "Stop" })
-                        .compact()
-                        .disabled(starting)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.session.update(cx, |s, cx| s.stop_expose(cx));
-                        })),
-                )
-                .into_any_element()
+        let session = self.session.read(cx);
+        let name = form.name.read(cx).value().trim().to_lowercase();
+        let preview = if form.tcp {
+            "Members forward a port to it (SSH, a database).".to_string()
         } else {
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(div().w_1_2().min_w_64().child(Input::new(&self.expose_target)))
-                .child(
-                    Button::new("expose")
-                        .label(if starting { "Starting..." } else { "Expose" })
-                        .primary()
-                        .disabled(starting)
-                        .on_click(cx.listener(|this, _, _, cx| this.expose(cx))),
-                )
-                .into_any_element()
+            match own_url(if name.is_empty() { "name" } else { &name }, &session.settings.device_name, session.proxy_port)
+                .as_deref()
+                .and_then(shown)
+            {
+                Some(url) => format!("Members open it at {url}"),
+                None => "Members open it in their browser.".to_string(),
+            }
         };
-        let expose = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .px_5()
-            .py_4()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(crate::ui::section_label("EXPOSE A LOCAL SERVICE", theme.muted_foreground))
-            .child(
-                Label::new(
-                    "Members reach it by forwarding a port to this computer, from their \
-                     Devices page or their own Services tab. Chat and files keep working.",
-                )
-                .text_sm()
-                .text_color(theme.muted_foreground),
-            )
-            .child(body)
-            .children(self.error.clone().map(|err| Label::new(err).text_sm().text_color(palette::danger())));
-
-        // Forwards: the header row with New forward, the editor when open,
-        // then one row per forward.
-        let my_npub = session.my_npub.clone();
-        let others: Vec<(String, String)> = session
-            .roster
-            .iter()
-            .filter(|d| Some(&d.npub) != my_npub.as_ref())
-            .map(|d| (d.npub.clone(), d.display_name()))
-            .collect();
-        let mut forwards = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .px_5()
-            .py_4()
-            .child(crate::ui::section_label("PORT FORWARDS", theme.muted_foreground));
-
-        if let Some((input, chosen, error)) = self.new_forward.clone() {
-            let mut devices = div().flex().flex_row().flex_wrap().gap_1();
-            for (npub, name) in others.clone() {
-                let selected = chosen.as_deref() == Some(npub.as_str());
-                let button = Button::new(SharedString::from(format!("pick-{npub}")))
-                    .label(name)
-                    .compact();
-                let button = if selected { button.primary() } else { button };
-                devices = devices.child(button.on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(editor) = this.new_forward.as_mut() {
-                        editor.1 = Some(npub.clone());
-                        editor.2 = None;
+        let stopped = session.mode == RunMode::Stopped;
+        let tcp = form.tcp;
+        let kind = |id: &'static str, label: &'static str, want_tcp: bool, cx: &mut Context<Self>| {
+            Button::new(id).label(label).compact().ghost().selected(tcp == want_tcp).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(form) = this.add.as_mut() {
+                        form.tcp = want_tcp;
                     }
                     cx.notify();
-                })));
-            }
-            forwards = forwards.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_3()
-                    .rounded(px(8.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(theme.secondary)
-                    .child(
-                        Label::new("Which device's shared service?")
-                            .text_sm()
-                            .text_color(theme.muted_foreground),
-                    )
-                    .child(devices)
-                    .child(
-                        Label::new("Port on this computer that reaches it")
-                            .text_sm()
-                            .text_color(theme.muted_foreground),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(div().w_24().child(Input::new(&input)))
-                            .child(
-                                Button::new("start-new-forward")
-                                    .label("Start forward")
-                                    .primary()
-                                    .compact()
-                                    .on_click(cx.listener(|this, _, _, cx| this.start_new_forward(cx))),
-                            )
-                            .child(
-                                Button::new("cancel-new-forward")
-                                    .label("Cancel")
-                                    .compact()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.new_forward = None;
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .children(error.map(|e| Label::new(e).text_sm().text_color(palette::danger()))),
-            );
-        }
+                },
+            ))
+        };
+        let field = |label: &'static str, input: &Entity<InputState>, w: gpui_kit::gpui::Pixels| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .w(w)
+                .child(Label::new(label).text_xs().text_color(theme.muted_foreground))
+                .child(Input::new(input))
+        };
+        Some(
+            div()
+                .mb_2()
+                .p_4()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_end()
+                        .gap_3()
+                        .child(field("Name", &form.name, px(200.)))
+                        .child(field("Port on this computer", &form.port, px(160.)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .p(px(2.))
+                                .gap(px(2.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(theme.border)
+                                .child(kind("kind-web", "Web", false, cx))
+                                .child(kind("kind-tcp", "TCP", true, cx)),
+                        ),
+                )
+                .child(Label::new(preview).text_sm().text_color(theme.muted_foreground))
+                .children(form.error.clone().map(|e| Label::new(e).text_sm().text_color(palette::danger())))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap_2()
+                        .child(
+                            Button::new("add-service")
+                                .label(if form.busy { "Adding..." } else { "Add service" })
+                                .primary()
+                                .compact()
+                                .disabled(form.busy || stopped)
+                                .on_click(cx.listener(|this, _, _, cx| this.add_service(cx))),
+                        )
+                        .child(Button::new("cancel-add").label("Cancel").compact().on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.add = None;
+                                cx.notify();
+                            },
+                        ))),
+                )
+                .into_any_element(),
+        )
+    }
 
-        if session.forwards.is_empty() && self.new_forward.is_none() {
-            forwards = forwards.child(
-                crate::ui::empty_state(
-                    IconName::ArrowLeftRight,
-                    "No port forwards",
-                    "A forward makes a port on this computer reach a service another device shares.",
+    fn own_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let session = self.session.read(cx);
+        let (device, proxy) = (session.settings.device_name.clone(), session.proxy_port);
+        let live = session.live_ports.clone();
+        let services = session.services.clone();
+        let mut out = Vec::new();
+        for s in services {
+            let web = s.kind == ServiceKind::Web;
+            let up = live.contains(&s.port);
+            let url = if web { own_url(&s.name, &device, proxy) } else { None };
+            // Down: say why, since members get an error page. Up: where
+            // members reach it (the port is what the user already knows).
+            let (detail, detail_color) = if !up {
+                (format!("Nothing listens on port {}", s.port), palette::amber())
+            } else if !web {
+                (format!("TCP, port {}", s.port), theme.muted_foreground)
+            } else {
+                (
+                    url.as_deref().and_then(shown).unwrap_or_else(|| format!("web, port {}", s.port)),
                     theme.muted_foreground,
                 )
-                .child(
-                    Button::new("empty-new-forward")
-                        .icon(IconName::Plus)
-                        .label("New forward")
-                        .compact()
-                        .disabled(others.is_empty())
-                        .on_click(cx.listener(|this, _, window, cx| this.open_new_forward(window, cx))),
+            };
+            let state = if up {
+                State { color: palette::success(), words: format!("Running: port {} answers", s.port) }
+            } else {
+                State { color: palette::amber(), words: format!("Not running: nothing listens on port {}", s.port) }
+            };
+            let mut actions = div().flex().flex_row().items_center().gap_1();
+            if web {
+                if let Some(u) = &url {
+                    actions = actions.child(self.copy_button(format!("copy-own-{}", s.name), u, cx));
+                }
+                actions = actions.child(Self::open_button(
+                    format!("open-own-{}", s.name),
+                    format!("http://localhost:{}", s.port),
+                    up,
+                    cx,
+                ));
+            }
+            let service = s.clone();
+            actions = actions.child(
+                icon_button(format!("remove-own-{}", s.name), IconName::Trash, "Stop offering it").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        let service = service.clone();
+                        this.session.update(cx, |s, cx| s.remove_service(service, cx));
+                    }),
                 ),
             );
+            out.push(
+                row(
+                    format!("own-{}", s.name),
+                    kind_icon(s.kind),
+                    state,
+                    s.name.clone(),
+                    detail,
+                    detail_color,
+                    false,
+                    actions.into_any_element(),
+                    theme.muted_foreground,
+                )
+                .into_any_element(),
+            );
         }
-        for f in session.forwards.clone() {
-            let peer = session.peer_name(&f.peer);
-            let address = format!("localhost:{}", f.local_port);
-            let copied = self.copied == Some(f.id);
-            forwards = forwards.child(
+        out
+    }
+
+    /// One card per member that offers services: its name and presence
+    /// on top, then its services.
+    fn mesh_cards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let session = self.session.read(cx);
+        let running = session.mode != RunMode::Stopped;
+        let others: Vec<MeshService> = session.mesh_services.iter().filter(|m| !m.this_device).cloned().collect();
+        let names: Vec<(String, String)> =
+            others.iter().map(|m| (m.npub.clone(), session.peer_name(&m.npub))).collect();
+        let name_of = |npub: &str| {
+            names.iter().find(|(n, _)| n == npub).map(|(_, name)| name.clone()).unwrap_or_else(|| "device".into())
+        };
+        let mut cards = Vec::new();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        let mut i = 0;
+        while i < others.len() {
+            let npub = others[i].npub.clone();
+            let online = others[i].online;
+            rows.clear();
+            rows.push(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .py_1()
-                    .child(div().rounded_full().size(px(8.)).bg(palette::success()).flex_shrink_0())
-                    .child(Label::new(address.clone()))
-                    .child(
-                        Button::new(SharedString::from(format!("copy-forward-{}", f.id)))
-                            .icon(if copied { IconName::Check } else { IconName::Copy })
-                            .ghost()
-                            .xsmall()
-                            .tooltip("Copy address")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
-                                this.copied = Some(f.id);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Label::new(format!("reaches {peer}'s shared service"))
-                            .text_sm()
-                            .flex_1()
-                            .truncate()
-                            .text_color(theme.muted_foreground),
-                    )
-                    // Stop the forward: the row leaves when the confirming
-                    // ForwardStopped event lands.
-                    .child(
-                        Button::new(SharedString::from(format!("stop-forward-{}", f.id)))
-                            .icon(IconName::Square)
-                            .ghost()
-                            .compact()
-                            .tooltip("Stop")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.session.update(cx, |s, cx| s.stop_forward(f.id, cx));
-                            })),
-                    ),
+                    .px_4()
+                    .py_2()
+                    .bg(theme.secondary)
+                    // Presence shows in each service's halo; the header
+                    // only names the device (and says offline in words).
+                    .child(Label::new(name_of(&npub)).text_sm().font_weight(FontWeight::SEMIBOLD))
+                    .when(!online, |d| d.child(Label::new("offline").text_sm().text_color(theme.muted_foreground)))
+                    .into_any_element(),
             );
+            while i < others.len() && others[i].npub == npub {
+                let m = others[i].clone();
+                i += 1;
+                let id = format!("{}-{}", m.npub, m.service.name);
+                let mut actions = div().flex().flex_row().items_center().gap_1();
+                let detail = match (m.service.kind, &m.url) {
+                    (ServiceKind::Web, Some(url)) => {
+                        actions = actions
+                            .child(self.copy_button(format!("copy-{id}"), url, cx))
+                            .child(Self::open_button(format!("open-{id}"), url.clone(), m.online, cx));
+                        shown(url).unwrap_or_else(|| "web".into())
+                    }
+                    (ServiceKind::Web, None) => "web, opens while Noscat is connected".into(),
+                    (ServiceKind::Tcp, _) => {
+                        let (npub, service) = (m.npub.clone(), m.service.clone());
+                        actions = actions.child(
+                            icon_button(format!("forward-{id}"), IconName::ArrowLeftRight, "Forward a port here to it")
+                                .disabled(!running)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_service_forward(&npub, &service, window, cx)
+                                })),
+                        );
+                        format!("TCP, port {}", m.service.port)
+                    }
+                };
+                let state = if m.online {
+                    State { color: palette::success(), words: format!("{} is online", name_of(&m.npub)) }
+                } else {
+                    State { color: theme.muted_foreground, words: format!("{} is offline", name_of(&m.npub)) }
+                };
+                let mut r = row(
+                    id,
+                    kind_icon(m.service.kind),
+                    state,
+                    m.service.name.clone(),
+                    detail,
+                    theme.muted_foreground,
+                    !m.online,
+                    actions.into_any_element(),
+                    theme.muted_foreground,
+                )
+                .into_any_element();
+                if let Some((fnpub, fname, input, error)) = self.service_forward.clone() {
+                    if fnpub == m.npub && fname == m.service.name {
+                        r = div()
+                            .flex()
+                            .flex_col()
+                            .child(r)
+                            .child(div().px_4().pb_3().child(self.forward_editor(
+                                &format!("Port on this computer that reaches {fname}"),
+                                &input,
+                                error,
+                                cx,
+                            )))
+                            .into_any_element();
+                    }
+                }
+                rows.push(r);
+            }
+            cards.push(div().mb_3().child(card(std::mem::take(&mut rows), theme.border)).into_any_element());
         }
+        cards
+    }
 
+    /// The forward editor under a member's service: the port here,
+    /// Start and Cancel.
+    fn forward_editor(
+        &self,
+        prompt: &str,
+        input: &Entity<InputState>,
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme().clone();
         div()
+            .my_2()
+            .p_3()
             .flex()
             .flex_col()
+            .gap_2()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.secondary)
+            .child(Label::new(prompt.to_string()).text_sm().text_color(theme.muted_foreground))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().w_24().child(Input::new(input)))
+                    .child(
+                        Button::new("start-service-forward")
+                            .label("Start forward")
+                            .primary()
+                            .compact()
+                            .on_click(cx.listener(|this, _, _, cx| this.start_service_forward(cx))),
+                    )
+                    .child(Button::new("cancel-service-forward").label("Cancel").compact().on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.service_forward = None;
+                            cx.notify();
+                        },
+                    ))),
+            )
+            .children(error.map(|e| Label::new(e).text_sm().text_color(palette::danger())))
+            .into_any_element()
+    }
+
+    /// The running forwards' rows. Each starts from a service's Forward.
+    fn forward_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let session = self.session.read(cx);
+        let forwards = session.forwards.clone();
+        let names: Vec<(String, String)> =
+            forwards.iter().map(|f| (f.peer.clone(), session.peer_name(&f.peer))).collect();
+        let mut out = Vec::new();
+        for f in forwards {
+            let peer = names.iter().find(|(n, _)| *n == f.peer).map(|(_, n)| n.clone()).unwrap_or_default();
+            let address = format!("localhost:{}", f.local_port);
+            let detail = match &f.service {
+                Some(name) => format!("reaches {name} on {peer}"),
+                None => format!("reaches {peer}"),
+            };
+            let id = f.id;
+            let actions = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(self.copy_button(format!("copy-forward-{id}"), &address, cx))
+                // The row leaves when the confirming ForwardStopped lands.
+                .child(icon_button(format!("stop-forward-{id}"), IconName::Square, "Stop the forward").on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.session.update(cx, |s, cx| s.stop_forward(id, cx));
+                    }),
+                ));
+            out.push(
+                row(
+                    format!("forward-{id}"),
+                    IconName::ArrowLeftRight,
+                    State { color: palette::success(), words: "Forwarding".into() },
+                    address.clone(),
+                    detail,
+                    theme.muted_foreground,
+                    false,
+                    actions.into_any_element(),
+                    theme.muted_foreground,
+                )
+                .into_any_element(),
+            );
+        }
+        out
+    }
+}
+
+impl Render for ServicesView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme().clone();
+        let muted = theme.muted_foreground;
+        let add_form = self.add_form(cx);
+        let own = self.own_rows(cx);
+        let mesh = self.mesh_cards(cx);
+        let forwards = self.forward_rows(cx);
+
+        let add_button = Button::new("add-service")
+            .icon(IconName::Plus)
+            .label("Add service")
+            .compact()
+            .when(self.add.is_none() && own.is_empty(), |b| b.primary())
+            .disabled(self.add.is_some())
+            .on_click(cx.listener(|this, _, window, cx| this.open_add(window, cx)));
+
+        let mut body = div().flex().flex_col().w_full().max_w(px(760.)).px_6().pb_8();
+        body = body.child(section("THIS COMPUTER", Some(add_button.into_any_element()), muted)).children(add_form);
+        if own.is_empty() {
+            body = body.child(hint("Offer a port on this computer to the other devices by name.", theme.border, muted));
+        } else {
+            body = body.child(card(own, theme.border));
+        }
+        body = body.child(section("IN THE MESH", None, muted));
+        if mesh.is_empty() {
+            body = body.child(hint("Services other devices offer show here, ready to open or forward.", theme.border, muted));
+        }
+        body = body.children(mesh);
+        // Forwards start from a service's Forward; the section lists what
+        // runs, and only while something does.
+        if !forwards.is_empty() {
+            body = body.child(section("PORT FORWARDS", None, muted)).child(card(forwards, theme.border));
+        }
+        div()
+            .id("services-list")
+            .flex()
+            .flex_col()
+            .items_center()
             .size_full()
-            .id("shares-list")
             .overflow_y_scroll()
-            .child(expose)
-            .child(forwards)
+            .child(body)
             .into_any_element()
     }
 }
