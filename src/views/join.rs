@@ -48,7 +48,31 @@ enum Phase {
 /// Render `text` as a QR code image (white background, quiet zone included).
 /// The device ID as a scannable QR. Shared by the join screen and the
 /// Settings device ID card.
+///
+/// Cached by text: GPUI keeps each image in its GPU atlas until it is
+/// dropped from a window by hand, so a new image per render (the join
+/// countdown re-renders every second) grew it without end. The same code
+/// gets the same image back.
 pub fn qr_image(text: &str) -> Option<std::sync::Arc<RenderImage>> {
+    thread_local! {
+        static CACHE: std::cell::RefCell<Vec<(String, std::sync::Arc<RenderImage>)>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+    if let Some(hit) = CACHE.with_borrow(|c| c.iter().find(|(t, _)| t == text).map(|(_, i)| i.clone())) {
+        return Some(hit);
+    }
+    let image = render_qr(text)?;
+    CACHE.with_borrow_mut(|c| {
+        // The device ID and the pairing code: a couple at most.
+        if c.len() >= 4 {
+            c.remove(0);
+        }
+        c.push((text.to_string(), image.clone()));
+    });
+    Some(image)
+}
+
+fn render_qr(text: &str) -> Option<std::sync::Arc<RenderImage>> {
     let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
     let colors = code.to_colors();
     let modules = code.width();
@@ -471,7 +495,7 @@ impl JoinView {
 impl Render for JoinView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let session = self.session.read(cx);
-        let has_mesh = !session.roster.is_empty();
+        let has_mesh = session.in_mesh || !session.roster.is_empty();
         let starting = session.starting;
         let id = session.my_npub.clone().unwrap_or_default();
         let short = crate::state::short_id(&id);

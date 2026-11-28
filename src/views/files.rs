@@ -54,18 +54,6 @@ fn when(at_ms: u64) -> String {
     }
 }
 
-/// Run a program on a path without blocking the UI.
-fn launch(cx: &mut Context<FilesView>, program: &'static str, arg: PathBuf) {
-    cx.spawn(async move |_, cx| {
-        cx.background_executor()
-            .spawn(async move {
-                let _ = std::process::Command::new(program).arg(arg).spawn();
-            })
-            .await;
-    })
-    .detach();
-}
-
 /// An icon for the file's kind, from its extension.
 fn file_icon(name: &str) -> IconName {
     let ext = Path::new(name)
@@ -82,50 +70,6 @@ fn file_icon(name: &str) -> IconName {
         "txt" | "md" | "pdf" | "doc" | "docx" | "odt" | "rtf" | "csv" => IconName::FileText,
         _ => IconName::File,
     }
-}
-
-/// "file:///..." with the bytes a URI cannot carry escaped.
-fn file_uri(path: &Path) -> String {
-    let mut out = String::from("file://");
-    for b in path.to_string_lossy().bytes() {
-        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
-/// Show a file selected in the file manager (the freedesktop FileManager1
-/// interface, which Nautilus, Dolphin, Nemo and others implement); a file
-/// manager without it opens the folder instead.
-fn show_in_folder(cx: &mut Context<FilesView>, path: PathBuf) {
-    cx.spawn(async move |_, cx| {
-        cx.background_executor()
-            .spawn(async move {
-                let shown = std::process::Command::new("dbus-send")
-                    .args([
-                        "--session",
-                        "--print-reply",
-                        "--dest=org.freedesktop.FileManager1",
-                        "--type=method_call",
-                        "/org/freedesktop/FileManager1",
-                        "org.freedesktop.FileManager1.ShowItems",
-                    ])
-                    .arg(format!("array:string:{}", file_uri(&path)))
-                    .arg("string:")
-                    .output()
-                    .is_ok_and(|o| o.status.success());
-                if !shown {
-                    if let Some(dir) = path.parent() {
-                        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-                    }
-                }
-            })
-            .await;
-    })
-    .detach();
 }
 
 /// "12 s", "3 min", "1 h 5 min".
@@ -344,7 +288,7 @@ impl Render for FilesView {
                                 .compact()
                                 .ml_auto()
                                 .tooltip(paths::inbox_dir().display().to_string())
-                                .on_click(cx.listener(|_, _, _, cx| launch(cx, "xdg-open", paths::inbox_dir()))),
+                                .on_click(cx.listener(|_, _, _, cx| cx.open_with_system(&paths::inbox_dir()))),
                         )
                     })
                     .when(self.side == Side::Sent, |row| {
@@ -489,7 +433,7 @@ impl FilesView {
             .min_w_0()
             .flex_1()
             .cursor_pointer()
-            .on_click(cx.listener(move |_, _, _, cx| launch(cx, "xdg-open", open_path.clone())))
+            .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&open_path)))
             .child(div().hover(|s| s.underline()).child(crate::ui::name(name.clone()).truncate()))
             .child(Label::new(detail.join(" · ")).text_sm().truncate().text_color(muted));
 
@@ -505,7 +449,7 @@ impl FilesView {
                     .ghost()
                     .compact()
                     .tooltip("Show in folder")
-                    .on_click(cx.listener(move |_, _, _, cx| show_in_folder(cx, show_path.clone()))),
+                    .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&show_path))),
             )
             .child(if confirming {
                 // The second click confirms; the label says what it does.

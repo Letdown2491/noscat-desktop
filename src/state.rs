@@ -10,6 +10,7 @@
 
 
 pub mod control;
+mod store;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -270,7 +271,17 @@ pub struct JoinRequest {
     pub name: Option<String>,
     /// Approve was clicked and the invite is going out.
     pub approving: bool,
+    /// When it last asked: requests expire like the client's own window.
+    pub asked: std::time::Instant,
 }
+
+/// Join requests are shown this long after the device last asked (the
+/// client keeps them 15 minutes too).
+const JOIN_REQUEST_TTL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+/// At most this many are shown: anyone who knows this device's ID can ask.
+const JOIN_REQUESTS_MAX: usize = 16;
+/// One notification for new join requests at most this often.
+const JOIN_NOTIFY_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Sent entries kept in the history.
 pub const SENT_KEEP: usize = 100;
@@ -281,10 +292,7 @@ const RECEIVED_KEEP: usize = 500;
 const CHAT_KEEP: usize = 500;
 
 fn load_chats() -> BTreeMap<String, Vec<ChatMessage>> {
-    let mut c: BTreeMap<String, Vec<ChatMessage>> = std::fs::read_to_string(paths::chats_file())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let mut c: BTreeMap<String, Vec<ChatMessage>> = store::load(&paths::chats_file());
     // A send that never resolved before the app stopped did not go out.
     for m in c.values_mut().flatten() {
         if m.state == MessageState::Sending {
@@ -309,10 +317,7 @@ fn notify(title: String, body: String) {
 }
 
 fn load_transfers() -> Vec<Transfer> {
-    let mut v: Vec<Transfer> = std::fs::read_to_string(paths::transfers_file())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let mut v: Vec<Transfer> = store::load(&paths::transfers_file());
     // Whatever was running when the app last stopped did not finish.
     for t in &mut v {
         if t.state == TransferState::Active {
@@ -449,15 +454,35 @@ pub struct Session {
     /// The main window (terminal windows are separate), so an access
     /// request can bring it forward.
     pub main_window: Option<gpui_kit::gpui::AnyWindowHandle>,
+    /// This device is in a mesh: the tabs show instead of the join
+    /// screen. From the member cache at start, then from the running
+    /// client (a lost or unreadable cache does not make it look unjoined).
+    pub in_mesh: bool,
+    /// Counts client runs: whatever an older client sends (events, results
+    /// of calls made on it) is dropped once this moved on, since the new
+    /// client reuses its transfer, forward and session ids.
+    generation: u64,
+    /// Files with changes the saver has not written yet.
+    unsaved: Unsaved,
+    /// When the last join request notification went out.
+    join_notified: Option<std::time::Instant>,
+}
+
+/// Which of the app's files changed since the saver last ran.
+#[derive(Default, Clone, Copy)]
+struct Unsaved {
+    chats: bool,
+    transfers: bool,
+    roster: bool,
 }
 
 impl Session {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let settings = Settings::load();
-        let roster = std::fs::read_to_string(paths::roster_file())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let roster: Vec<DeviceEntry> = store::load(&paths::roster_file());
+        // The mesh state is there once the device joined (or got ready to):
+        // a start then does no harm, and the cache may be lost.
+        let has_state = paths::mesh_dir().join("mesh-state.json").exists();
         // The one identity: the mesh dir's identity.nsec. The join screen
         // shows its npub, the key package publishes under it, and the
         // client runs on it, so an invite for the shown npub always
@@ -496,18 +521,68 @@ impl Session {
             connected_at: None,
             control: control::ControlState::default(),
             main_window: None,
+            in_mesh: false,
+            generation: 0,
+            unsaved: Unsaved::default(),
+            join_notified: None,
         };
+        session.in_mesh = !session.roster.is_empty();
         session.sync_roster(cx);
         session.spawn_sync_timer(cx);
         session.spawn_network_watch(cx);
         session.spawn_port_watch(cx);
+        session.spawn_presence_timer(cx);
+        session.spawn_saver(cx);
+        // Whatever the saver has not written yet goes out on quit.
+        cx.on_app_quit(|s, _| {
+            store::write_all(s.take_unsaved());
+            async {}
+        })
+        .detach();
         // Auto-connect, like the Android foreground service coming up on
-        // boot: persisted membership means the device already belongs to
-        // the mesh, so relaunching goes straight to node mode.
-        if !session.roster.is_empty() && session.my_npub.is_some() {
+        // boot: a device in a mesh goes straight to node mode.
+        if (session.in_mesh || has_state) && session.my_npub.is_some() {
             session.start_node(cx);
         }
         session
+    }
+
+    /// Write changed files every second, off the UI thread: a chat or a
+    /// transfer changes them many times a second, and each save serializes
+    /// the whole file.
+    fn spawn_saver(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+            let Ok(jobs) = this.update(cx, |s, _| s.take_unsaved()) else { break };
+            if !jobs.is_empty() {
+                cx.background_executor().spawn(async move { store::write_all(jobs) }).await;
+            }
+        })
+        .detach();
+    }
+
+    /// The changed files' contents, clearing the marks.
+    fn take_unsaved(&mut self) -> store::Jobs {
+        let u = std::mem::take(&mut self.unsaved);
+        let mut jobs = Vec::new();
+        if u.chats {
+            let trimmed: BTreeMap<&String, &Vec<ChatMessage>> =
+                self.conversations.iter().filter(|(_, v)| !v.is_empty()).collect();
+            if let Ok(json) = serde_json::to_vec(&trimmed) {
+                jobs.push((paths::chats_file(), json));
+            }
+        }
+        if u.transfers {
+            if let Ok(json) = serde_json::to_vec(&self.transfers) {
+                jobs.push((paths::transfers_file(), json));
+            }
+        }
+        if u.roster {
+            if let Ok(json) = serde_json::to_vec(&self.roster) {
+                jobs.push((paths::roster_file(), json));
+            }
+        }
+        jobs
     }
 
     /// Refresh the roster every two minutes for the life of the app, like
@@ -553,41 +628,68 @@ impl Session {
         .detach();
     }
 
-    /// Presence ticks every 30 seconds while the client runs: the dot
-    /// follows the advert watcher's live feed (members that stop
-    /// advertising fall out of "online" when their advert's hour is up).
-    /// Harmless if respawned: a listener restart starts a fresh one, and
-    /// a tick with no client does nothing.
-    /// Every 5 seconds, for the life of the app: which of this computer's
-    /// services answer on loopback. Cheap (a connect per service, none
-    /// when there are none).
+    /// Which of this computer's services answer on loopback, only while
+    /// the Services tab is on screen (each look is a connect to every
+    /// service, which a server like sshd logs): at once when the tab
+    /// opens, then every 5 seconds, slowing to every 30 while nothing
+    /// changes.
     fn spawn_port_watch(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
+            let mut wait = PORT_WATCH_FAST;
+            let mut next = std::time::Instant::now();
+            let mut was_shown = false;
             loop {
-                let ports: Vec<u16> =
-                    this.update(cx, |s, _| s.services.iter().map(|s| s.port).collect()).unwrap_or_default();
-                if !ports.is_empty() {
+                let Ok((shown, ports)) = this.update(cx, |s, _| {
+                    (s.tab == Tab::Services && s.window_active, s.services.iter().map(|s| s.port).collect::<Vec<u16>>())
+                }) else {
+                    break;
+                };
+                if shown && !was_shown {
+                    wait = PORT_WATCH_FAST;
+                    next = std::time::Instant::now();
+                }
+                was_shown = shown;
+                if shown && !ports.is_empty() && std::time::Instant::now() >= next {
                     let live = cx.background_executor().spawn(async move { listening(&ports) }).await;
                     let _ = this.update(cx, |s, cx| {
-                        if s.live_ports != live {
+                        if s.live_ports == live {
+                            wait = (wait * 2).min(PORT_WATCH_SLOW);
+                        } else {
+                            wait = PORT_WATCH_FAST;
                             s.live_ports = live;
                             cx.notify();
                         }
                     });
+                    next = std::time::Instant::now() + wait;
                 }
-                cx.background_executor().timer(std::time::Duration::from_secs(5)).await;
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
             }
         })
         .detach();
     }
 
+    /// Presence ticks every 30 seconds, for the life of the app: the dot
+    /// follows the advert watcher's live feed (members that stop
+    /// advertising fall out of "online" when their advert's hour is up).
+    /// A tick with no client does nothing. Old join requests go too.
     fn spawn_presence_timer(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(30))
                     .await;
-                let _ = this.update(cx, |s, cx| s.refresh_presence(cx));
+                let Ok(()) = this.update(cx, |s, cx| {
+                    let before = s.join_requests.len();
+                    s.join_requests.retain(|r| r.approving || r.asked.elapsed() < JOIN_REQUEST_TTL);
+                    // Toasts queue while no window drains them.
+                    trim_front(&mut s.toasts, TOASTS_QUEUED);
+                    if s.join_requests.len() != before {
+                        cx.notify();
+                    }
+                    s.refresh_presence(cx);
+                }) else {
+                    break;
+                };
             }
         })
         .detach();
@@ -600,15 +702,16 @@ impl Session {
         if self.mode == RunMode::Node || self.starting {
             return;
         }
-        self.schedule_start(StartKind::Node(None), cx);
+        self.schedule_start(cx);
     }
 
     /// Kick off a start on the background executor: `Client::start` and the
     /// up/expose calls block for seconds on relay fetches, and the main
     /// thread never blocks (AGENTS.md). The result lands as a state update.
-    fn schedule_start(&mut self, kind: StartKind, cx: &mut Context<Self>) {
+    fn schedule_start(&mut self, cx: &mut Context<Self>) {
         self.starting = true;
-        let StartKind::Node(bridge) = kind;
+        // A disconnect while this start runs wins: its client is dropped.
+        let generation = self.generation;
         cx.notify();
         let config = ClientConfig {
             // Same identity the mesh helpers use: one device, one npub.
@@ -642,7 +745,7 @@ impl Session {
                             let npub = client.npub().to_string();
                             // `up` also starts the services proxy: members'
                             // web services open in the browser here.
-                            client.up(paths::inbox_dir(), bridge)?;
+                            client.up(paths::inbox_dir(), None)?;
                             Ok((client, npub, events, RunMode::Node))
                         }
                         .await;
@@ -652,6 +755,13 @@ impl Session {
             let _ = this.update(cx, |s, cx| {
                 s.starting = false;
                 s.restarting = false;
+                if s.generation != generation {
+                    if let Ok((client, ..)) = started {
+                        cx.background_executor().spawn(async move { drop(client) }).detach();
+                    }
+                    cx.notify();
+                    return;
+                }
                 match started {
                     Ok((client, npub, events, mode)) => {
                         s.client = Some(client);
@@ -734,10 +844,7 @@ impl Session {
     /// its port, then start again.
     fn restart(&mut self, cx: &mut Context<Self>) {
         self.restarting = true;
-        self.client = None;
-        self.control_stopped();
-        self.pairing_uri = None;
-        self.mode = RunMode::Stopped;
+        self.go_offline(cx);
         self.starting = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -763,14 +870,47 @@ impl Session {
     /// Go offline: drop the client (stops the runtime and all tasks). The
     /// device stays a member; connecting again resumes it.
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
-        self.client = None;
-        self.control_stopped();
+        self.go_offline(cx);
+    }
+
+    /// Stop the running client and clear everything that belonged to it.
+    /// The one teardown (disconnect, restart, forget).
+    ///
+    /// The client shuts down in its drop, waiting seconds on its tasks and
+    /// relays: that runs on the background executor, not here. The next
+    /// client numbers its transfers, forwards and terminal sessions from 1
+    /// again, so the old ones end now: a send still running is failed, the
+    /// forwards go, terminal windows say the connection was lost, and
+    /// anything the old client still sends is dropped (`generation`).
+    fn go_offline(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        if let Some(client) = self.client.take() {
+            cx.background_executor().spawn(async move { drop(client) }).detach();
+        }
+        self.control_stopped(cx);
         self.pairing_uri = None;
+        self.mode = RunMode::Stopped;
+        self.listen_port = None;
+        self.proxy_port = None;
+        self.connected_at = None;
+        self.mesh_services.clear();
+        self.forwards.clear();
         for d in &mut self.roster {
             d.connected = false;
         }
-        self.mode = RunMode::Stopped;
-        self.mesh_services.clear();
+        let now = now_ms();
+        let mut ended = false;
+        for t in self.transfers.iter_mut().filter(|t| t.live) {
+            t.live = false;
+            if t.state == TransferState::Active {
+                t.state = TransferState::Failed;
+                t.ended_at_ms = Some(now);
+            }
+            ended = true;
+        }
+        if ended {
+            self.persist_transfers();
+        }
         cx.notify();
     }
 
@@ -803,14 +943,9 @@ impl Session {
                 });
                 return;
             }
-            // Stop the device before deleting its directory.
-            let _ = this.update(cx, |s, cx| {
-                s.client = None;
-                s.control_stopped();
-                s.pairing_uri = None;
-                s.mode = RunMode::Stopped;
-                cx.notify();
-            });
+            // Stop the device before deleting its directory (wipe waits
+            // for the dropped client to let go of it).
+            let _ = this.update(cx, |s, cx| s.go_offline(cx));
             let wiped = cx
                 .background_executor()
                 .spawn({
@@ -820,7 +955,10 @@ impl Session {
                 .await;
             let _ = this.update(cx, |s, cx| {
                 s.forgetting = false;
+                s.in_mesh = false;
                 s.roster.clear();
+                // Nothing left to save: the files go below.
+                s.unsaved = Unsaved::default();
                 let _ = std::fs::remove_file(paths::roster_file());
                 s.conversations.clear();
                 let _ = std::fs::remove_file(paths::chats_file());
@@ -953,6 +1091,18 @@ impl Session {
         cx.notify();
     }
 
+    /// Pick a file (the system dialog, off the UI thread) and send it.
+    pub fn pick_and_send_file(&mut self, peer: &str, cx: &mut Context<Self>) {
+        let peer = peer.to_string();
+        cx.spawn(async move |this, cx| {
+            let picked = cx.background_executor().spawn(async move { rfd::FileDialog::new().pick_file() }).await;
+            if let Some(path) = picked {
+                let _ = this.update(cx, |s, cx| s.send_file(&peer, path, cx));
+            }
+        })
+        .detach();
+    }
+
     /// Stop an active send; the receiver keeps its partial, so sending the
     /// same file again resumes.
     pub fn cancel_send(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -983,6 +1133,7 @@ impl Session {
     /// Save the history, keeping the newest [`SENT_KEEP`] sends and
     /// [`RECEIVED_KEEP`] receives.
     fn persist_transfers(&mut self) {
+        self.unsaved.transfers = true;
         for (outbound, keep) in [(true, SENT_KEEP), (false, RECEIVED_KEEP)] {
             let n = self.transfers.iter().filter(|t| t.outbound == outbound).count();
             let mut drop = n.saturating_sub(keep);
@@ -995,24 +1146,15 @@ impl Session {
                 }
             });
         }
-        let _ = std::fs::create_dir_all(paths::data_dir());
-        if let Ok(json) = serde_json::to_string(&self.transfers) {
-            let _ = std::fs::write(paths::transfers_file(), json);
-        }
     }
 
-    /// Save the chats (the newest [`CHAT_KEEP`] per conversation).
-    fn persist_chats(&self) {
-        let trimmed: BTreeMap<&String, &[ChatMessage]> = self
-            .conversations
-            .iter()
-            .filter(|(_, v)| !v.is_empty())
-            .map(|(k, v)| (k, &v[v.len().saturating_sub(CHAT_KEEP)..]))
-            .collect();
-        let _ = std::fs::create_dir_all(paths::data_dir());
-        if let Ok(json) = serde_json::to_string(&trimmed) {
-            let _ = std::fs::write(paths::chats_file(), json);
+    /// Save the chats, keeping the newest [`CHAT_KEEP`] per conversation
+    /// (in memory too: a long run must not grow without end).
+    fn persist_chats(&mut self) {
+        for v in self.conversations.values_mut() {
+            trim_front(v, CHAT_KEEP);
         }
+        self.unsaved.chats = true;
     }
 
     /// The live entry for a client transfer id.
@@ -1117,12 +1259,16 @@ impl Session {
         let Some(client) = self.client.clone() else {
             return;
         };
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let (own, all, proxy) = cx
                 .background_executor()
                 .spawn(async move { (client.services(), client.mesh_services(), client.proxy_port()) })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                if s.generation != generation {
+                    return;
+                }
                 s.services = own;
                 s.mesh_services = all;
                 s.proxy_port = proxy;
@@ -1280,14 +1426,20 @@ impl Session {
         let Some(client) = self.client.clone() else {
             return;
         };
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
-            let (members, uri, mesh_name) = cx
+            let (members, uri, mesh_name, in_mesh) = cx
                 .background_executor()
                 .spawn(async move {
-                    (crate::mesh::members_of(&client), client.pairing_uri(), client.mesh_name())
+                    (crate::mesh::members_of(&client), client.pairing_uri(), client.mesh_name(), client.in_mesh())
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                // A disconnect meanwhile: this client's view is stale.
+                if s.generation != generation {
+                    return;
+                }
+                s.in_mesh = in_mesh;
                 s.apply_members(members);
                 s.pairing_uri = Some(uri);
                 // Kept in settings so the sidebar names the mesh offline.
@@ -1366,12 +1518,8 @@ impl Session {
         self.persist_roster();
     }
 
-    fn persist_roster(&self) {
-        let dir = paths::data_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        if let Ok(json) = serde_json::to_string_pretty(&self.roster) {
-            let _ = std::fs::write(paths::roster_file(), json);
-        }
+    fn persist_roster(&mut self) {
+        self.unsaved.roster = true;
     }
 
     /// The one place state mutates from events. Called on the main thread.
@@ -1384,8 +1532,6 @@ impl Session {
                 // The listener is the sync trigger: an earlier sync saw
                 // nothing on the relays.
                 self.sync_roster(cx);
-                self.refresh_presence(cx);
-                self.spawn_presence_timer(cx);
             }
             Event::AccessRequest { .. }
             | Event::AccessResolved { .. }
@@ -1422,6 +1568,7 @@ impl Session {
                 );
             }
             Event::MeshLeft => {
+                self.in_mesh = false;
                 self.roster.clear();
                 self.persist_roster();
                 self.last_error = Some("This device is no longer in the mesh.".into());
@@ -1432,15 +1579,28 @@ impl Session {
                 // A member already, or asked before: nothing new to show
                 // (keep the newest name).
                 if !self.roster.iter().any(|d| d.npub == peer) {
+                    let now = std::time::Instant::now();
                     if let Some(r) = self.join_requests.iter_mut().find(|r| r.npub == peer) {
                         r.name = name;
+                        r.asked = now;
                     } else {
-                        let who = name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "A device".into());
-                        notify(
-                            format!("{who} wants to join your mesh"),
-                            "Approve or decline on the Devices page.".into(),
-                        );
-                        self.join_requests.push(JoinRequest { npub: peer, name, approving: false });
+                        // Anyone who knows this device's ID can ask: the
+                        // list is bounded (the oldest unapproved goes) and
+                        // so are the notifications.
+                        if self.join_requests.len() >= JOIN_REQUESTS_MAX {
+                            if let Some(i) = self.join_requests.iter().position(|r| !r.approving) {
+                                self.join_requests.remove(i);
+                            }
+                        }
+                        if self.join_notified.is_none_or(|t| t.elapsed() >= JOIN_NOTIFY_EVERY) {
+                            self.join_notified = Some(now);
+                            let who = name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "A device".into());
+                            notify(
+                                format!("{who} wants to join your mesh"),
+                                "Approve or decline on the Devices page.".into(),
+                            );
+                        }
+                        self.join_requests.push(JoinRequest { npub: peer, name, approving: false, asked: now });
                     }
                 }
             }
@@ -1610,27 +1770,10 @@ impl Session {
                 }
             }
             Event::Stopped { what, error } => {
-                // The connection itself died: go offline for real (the root
-                // view flips to the connect screen, whose Connect button is
-                // the restart). Dropping the client frees the device dir
-                // for that restart.
-                if what == "node" || what == "listener" {
-                    self.client = None;
-                    self.control_stopped();
-                    self.pairing_uri = None;
-                    for d in &mut self.roster {
-                        d.connected = false;
-                    }
-                    self.mode = RunMode::Stopped;
-                    self.listen_port = None;
-                }
+                // A part of the running device stopped (the services proxy,
+                // stdio); the device itself keeps running.
                 let what = match what.as_ref() {
-                    "node" => "the connection",
-                    "listener" => "the listener",
-                    "expose" => "the exposed service",
-                    "forward" => "a port forward",
-                    "clipboard" => "a clipboard share",
-                    "bridge" => "the bridge",
+                    "services proxy" => "the services proxy",
                     other => other,
                 };
                 self.last_error = Some(self.scrub_npubs(&match error {
@@ -1668,7 +1811,21 @@ pub enum ErrorAction {
     OpenSettings,
 }
 
-/// How a client starts; it ends in `Listening` events.
+/// Toasts kept while no window shows them.
+const TOASTS_QUEUED: usize = 8;
+
+/// The port watch's pace while the Services tab is on screen.
+const PORT_WATCH_FAST: std::time::Duration = std::time::Duration::from_secs(5);
+const PORT_WATCH_SLOW: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Drop the oldest entries of `v` past `keep`.
+fn trim_front<T>(v: &mut Vec<T>, keep: usize) {
+    let extra = v.len().saturating_sub(keep);
+    if extra > 0 {
+        v.drain(..extra);
+    }
+}
+
 /// The ports among `ports` that accept a connection on loopback.
 fn listening(ports: &[u16]) -> std::collections::HashSet<u16> {
     let timeout = std::time::Duration::from_millis(300);
@@ -1679,18 +1836,12 @@ fn listening(ports: &[u16]) -> std::collections::HashSet<u16> {
         .collect()
 }
 
-enum StartKind {
-    /// `up()` node mode; with a target, members' default-service streams
-    /// are bridged to that local TCP service (unused since 0.8.0's named
-    /// services, kept for the call's shape).
-    Node(Option<std::net::SocketAddr>),
-}
-
 impl Session {
     /// Spawn the pump: a std thread blocks on the client's mpsc channel and
     /// forwards events into an async channel; a spawned task hops each event
     /// onto the main thread through this entity's update.
     fn pump_events(&mut self, events: Receiver<Event>, cx: &mut Context<Self>) {
+        let generation = self.generation;
         let (tx, rx) = async_channel::unbounded::<Event>();
         std::thread::Builder::new()
             .name("noscat-events".into())
@@ -1704,7 +1855,19 @@ impl Session {
             .expect("spawn event pump");
         cx.spawn(async move |this: WeakEntity<Session>, cx| {
             while let Ok(ev) = rx.recv().await {
-                this.update(cx, |session, cx| session.handle_event(ev, cx))?;
+                // An older client's events (its shutdown fails its sends)
+                // must not touch the new client's ids; dropping the
+                // receiver ends the pump thread at its next event.
+                let current = this.update(cx, |session, cx| {
+                    let current = session.generation == generation;
+                    if current {
+                        session.handle_event(ev, cx);
+                    }
+                    current
+                })?;
+                if !current {
+                    break;
+                }
             }
             anyhow::Ok(())
         })
@@ -1721,10 +1884,60 @@ fn local_addresses() -> Option<std::collections::BTreeSet<std::net::IpAddr>> {
         addrs
             .into_iter()
             .map(|i| i.ip())
-            .filter(|ip| match ip {
-                std::net::IpAddr::V4(v4) => !v4.is_loopback(),
-                std::net::IpAddr::V6(v6) => !v6.is_loopback() && (v6.segments()[0] & 0xffc0) != 0xfe80,
-            })
+            .filter(mesh_address)
             .collect(),
     )
+}
+
+/// An address that can carry mesh traffic between machines: not loopback,
+/// not IPv6 link-local.
+fn mesh_address(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => !v4.is_loopback(),
+        std::net::IpAddr::V6(v6) => !v6.is_loopback() && (v6.segments()[0] & 0xffc0) != 0xfe80,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_front_keeps_the_newest() {
+        let mut v: Vec<u32> = (0..10).collect();
+        trim_front(&mut v, 3);
+        assert_eq!(v, vec![7, 8, 9]);
+        trim_front(&mut v, 5);
+        assert_eq!(v, vec![7, 8, 9]);
+    }
+
+    #[test]
+    fn short_ids() {
+        let npub = format!("npub1{}", "q".repeat(58));
+        let short = short_id(&npub);
+        assert_eq!(short.len(), 12 + 3 + 6);
+        assert!(short.starts_with("npub1qqqqqqq") && short.contains("..."));
+        assert_eq!(short_id("short"), "short");
+    }
+
+    #[test]
+    fn only_addresses_between_machines_count() {
+        let a = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        assert!(mesh_address(&a("192.168.1.5")));
+        assert!(mesh_address(&a("2001:db8::1")));
+        assert!(!mesh_address(&a("127.0.0.1")));
+        assert!(!mesh_address(&a("::1")));
+        assert!(!mesh_address(&a("fe80::1")));
+    }
+
+    // What the app stored before keeps loading: an older transfers.json
+    // or chats.json must not turn into a `.bad` file and an empty history.
+    #[test]
+    fn stored_records_keep_their_shape() {
+        let t: Vec<Transfer> = serde_json::from_str(&serde_json::to_string(&Vec::<Transfer>::new()).unwrap()).unwrap();
+        assert!(t.is_empty());
+        let chats: BTreeMap<String, Vec<ChatMessage>> =
+            serde_json::from_str(r#"{"npub1x":[{"outbound":true,"text":"hi","state":"Sending","at_ms":1}]}"#).unwrap();
+        assert_eq!(chats["npub1x"][0].text, "hi");
+    }
 }

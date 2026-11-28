@@ -101,13 +101,19 @@ fn badge(count: usize) -> impl IntoElement {
         .child(Label::new(count.to_string()).text_xs().text_color(palette::on_color()))
 }
 
+/// Notifications shown at once when the window opens on queued toasts.
+const TOASTS_SHOWN: usize = 3;
+
 impl NoscatApp {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Re-render whenever session state changes, and turn queued
         // confirmations into notifications (they need the window).
         cx.observe_in(&session, window, |_, session, window, cx| {
             let toasts = session.update(cx, |s, _| std::mem::take(&mut s.toasts));
-            for toast in toasts {
+            // Queued while the window was closed: only the newest few are
+            // still worth a notification.
+            let stale = toasts.len().saturating_sub(TOASTS_SHOWN);
+            for toast in toasts.into_iter().skip(stale) {
                 let note = match toast {
                     Toast::Done(text) => Notification::success(text),
                     Toast::ServiceRemoved(service) => {

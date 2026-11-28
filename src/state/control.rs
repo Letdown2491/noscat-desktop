@@ -117,8 +117,15 @@ impl Session {
     }
 
     /// The client stopped: its hosted sessions and asks went with it.
-    pub(super) fn control_stopped(&mut self) {
+    pub(super) fn control_stopped(&mut self, cx: &mut Context<Self>) {
         self.control.asks.clear();
+        // Terminal windows on members: their sessions were the old
+        // client's, and the next one reuses the ids.
+        for v in std::mem::take(&mut self.control.viewers) {
+            let _ = v.view.update(cx, |v, cx| v.ended("The connection was lost: this computer went offline.".into(), cx));
+        }
+        self.control.early_output.clear();
+        self.control.early_exit.clear();
         if !self.control.hosted.is_empty() {
             self.control.hosted.clear();
             crate::tray::set_hosting(false);
@@ -129,6 +136,7 @@ impl Session {
     pub fn refresh_access(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else { return };
         let npubs: Vec<String> = self.roster.iter().map(|d| d.npub.clone()).filter(|n| Some(n) != self.my_npub.as_ref()).collect();
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let (defaults, rules, custom, stun) = cx
                 .background_executor()
@@ -141,6 +149,9 @@ impl Session {
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                if s.generation != generation {
+                    return;
+                }
                 s.control.defaults = Some(defaults);
                 s.control.rules = rules;
                 s.control.custom = custom;
@@ -235,6 +246,7 @@ impl Session {
         };
         self.control.viewers.retain(|v| v.view.upgrade().is_some());
         self.control.viewers.push(Viewer { view: view.clone(), peer: peer.clone(), session: None });
+        let generation = self.generation;
         cx.spawn(async move |this, cx| {
             let target = peer.clone();
             let started = cx
@@ -242,6 +254,9 @@ impl Session {
                 .spawn(async move { client.start_terminal(&target, cols, rows, "xterm-256color") })
                 .await;
             let _ = this.update(cx, |s, cx| match started {
+                // Opened on a client that went offline meanwhile: the
+                // window already says so; the handle ends the session.
+                Ok(_) if s.generation != generation => {}
                 Ok(handle) => {
                     let id = handle.id();
                     s.control.refused.remove(&peer);

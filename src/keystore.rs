@@ -8,12 +8,7 @@
 //! replaced: a new key would not open them. The device then refuses to
 //! start until the keyring is back (or Forget mesh wipes it).
 
-use std::collections::HashMap;
-use std::io::Read as _;
 use std::sync::OnceLock;
-
-use secret_service::blocking::SecretService;
-use secret_service::EncryptionType;
 
 use crate::paths;
 
@@ -35,9 +30,6 @@ pub fn status() -> Storage {
     STATUS.get().cloned().unwrap_or(Storage::Plain("not initialised".into()))
 }
 
-fn attributes() -> HashMap<&'static str, &'static str> {
-    HashMap::from([("application", "noscat-desktop"), ("purpose", "storage-key")])
-}
 
 /// Whether the device files on disk are already sealed.
 fn files_sealed() -> bool {
@@ -46,15 +38,19 @@ fn files_sealed() -> bool {
     })
 }
 
-fn random_key() -> std::io::Result<[u8; 32]> {
-    let mut k = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut k)?;
-    Ok(k)
+/// The key from the keyring, created there on first use. `Ok(None)`: the
+/// keyring has none. Secret Service (D-Bus) on Linux and the BSDs; the
+/// other platforms have no keyring here yet, so their files stay plain.
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly")))]
+fn keyring_key(_create: bool) -> Result<Option<[u8; 32]>, String> {
+    Err("no keyring support on this platform yet".into())
 }
 
-/// The key from the keyring, created there on first use. `Ok(None)`: the
-/// keyring has none.
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
 fn keyring_key(create: bool) -> Result<Option<[u8; 32]>, String> {
+    use secret_service::blocking::SecretService;
+    use secret_service::EncryptionType;
+    let attributes = || std::collections::HashMap::from([("application", "noscat-desktop"), ("purpose", "storage-key")]);
     let ss = SecretService::connect(EncryptionType::Dh).map_err(|e| format!("no keyring ({e})"))?;
     let coll = ss.get_default_collection().map_err(|e| format!("no default keyring ({e})"))?;
     coll.ensure_unlocked().map_err(|e| format!("the keyring stayed locked ({e})"))?;
@@ -68,7 +64,8 @@ fn keyring_key(create: bool) -> Result<Option<[u8; 32]>, String> {
     if !create {
         return Ok(None);
     }
-    let key = random_key().map_err(|e| e.to_string())?;
+    let mut key = [0u8; 32];
+    getrandom::fill(&mut key).map_err(|e| e.to_string())?;
     coll.create_item("Noscat device storage key", attributes(), &key, true, "application/octet-stream")
         .map_err(|e| format!("could not save a key in the keyring ({e})"))?;
     Ok(Some(key))

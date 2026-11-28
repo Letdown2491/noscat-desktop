@@ -50,17 +50,10 @@ pub fn inbox_dir() -> PathBuf {
     base.join("noscat")
 }
 
-/// A sensible default device name: the hostname, like the CLI uses.
+/// A sensible default device name: the hostname, as the CLI uses
+/// (gethostname on every unix, the computer name on Windows).
 fn default_device_name() -> String {
-    hostname()
-        .unwrap_or_else(|| "desktop".to_string())
-}
-
-fn hostname() -> Option<String> {
-    std::fs::read_to_string("/etc/hostname")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+    noscat_core::default_device_name()
 }
 
 /// Which appearance the app renders in. Default follows the desktop's
@@ -113,9 +106,12 @@ impl Settings {
             .unwrap_or_default()
     }
 
+    /// Save, atomically (a crash mid-write keeps the old file) and
+    /// owner-only. Plain, not sealed: settings load before the keyring
+    /// answers, and hold nothing secret.
     pub fn store(&self) -> std::io::Result<()> {
         let dir = data_dir();
         fs::create_dir_all(&dir)?;
-        fs::write(settings_file(), serde_json::to_string_pretty(self)?)
+        noscat_core::fsutil::write_private_atomic(&settings_file(), serde_json::to_string_pretty(self)?.as_bytes())
     }
 }

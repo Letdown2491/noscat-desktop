@@ -113,18 +113,6 @@ fn row(title: &str, description: Option<String>, control: impl IntoElement, mute
         .child(div().flex_shrink_0().child(control))
 }
 
-/// Open a folder in the file manager without blocking the UI.
-fn open_folder(cx: &mut Context<SettingsView>, dir: PathBuf) {
-    cx.spawn(async move |_, cx| {
-        cx.background_executor()
-            .spawn(async move {
-                let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-            })
-            .await;
-    })
-    .detach();
-}
-
 impl SettingsView {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let initial = session.read(cx).settings.device_name.clone();
@@ -572,7 +560,7 @@ impl Render for SettingsView {
                     .icon(IconName::FolderOpen)
                     .label("Open")
                     .compact()
-                    .on_click(cx.listener(move |_, _, _, cx| open_folder(cx, dir.clone()))),
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&dir))),
                 muted,
             )
             .into_any_element()

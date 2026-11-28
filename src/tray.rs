@@ -1,6 +1,7 @@
-//! System tray over StatusNotifierItem (ksni): the node keeps running when
-//! the window closes, like the Android foreground service. The tray menu
-//! reopens the window or quits the app.
+//! System tray over StatusNotifierItem (ksni), on Linux and the BSDs: the
+//! node keeps running when the window closes, like the Android foreground
+//! service. The tray menu reopens the window or quits the app. Elsewhere
+//! (`tray_none.rs`) there is no tray yet, and closing the window quits.
 
 use std::sync::OnceLock;
 
@@ -24,6 +25,12 @@ pub struct NoscatTray {
 }
 
 static HANDLE: OnceLock<ksni::blocking::Handle<NoscatTray>> = OnceLock::new();
+
+/// Whether the tray came up (a StatusNotifierWatcher answered). Without
+/// it nothing could bring a closed window back, so closing it quits.
+pub fn available() -> bool {
+    HANDLE.get().is_some()
+}
 
 /// Say whether a member has a terminal open here. Off the main thread:
 /// the tray update waits on its D-Bus service.

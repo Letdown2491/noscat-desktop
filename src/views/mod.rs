@@ -58,5 +58,7 @@ pub fn show_main_window(cx: &mut App) {
         app_id: Some(crate::APP_ID.into()),
         ..Default::default()
     };
-    gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| root_view(window, cx))).expect("failed to reopen window");
+    if let Err(e) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| root_view(window, cx))) {
+        eprintln!("could not reopen the window: {e}");
+    }
 }

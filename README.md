@@ -14,7 +14,8 @@ with per-device access rules, a tray icon that keeps the device running).
 </p>
 
 Status: early development. Version 0.7.1 runs Noscat 0.7.1 (the
-`noscat-client` crate from crates.io). See [AGENTS.md](AGENTS.md) for agent
+`noscat-client` crate from crates.io); the main branch builds against a
+local Noscat checkout while 0.8.0 is in development. See [AGENTS.md](AGENTS.md) for agent
 guidance.
 
 ## Joining a mesh
@@ -189,7 +190,9 @@ Linux):
   there). `device/terminal.log`: when each device opened and ended a
   terminal here.
 - `chats.json`: chat history, the newest 500 messages per conversation.
-  Forget mesh deletes it.
+  Forget mesh deletes it. Like `transfers.json` and `members.json`, it is
+  encrypted with the keyring's key when there is one, and owner-only.
+  A file that does not load is kept beside it as `<name>.bad`.
 - `transfers.json`: the Files history: the last 100 sends, and the sender
   of each of the last 500 received files. Forget mesh deletes it.
 - Inbound files land in `~/Downloads/noscat` (or `inbox/` under the data dir

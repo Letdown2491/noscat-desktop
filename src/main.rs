@@ -7,6 +7,10 @@ mod palette;
 mod ui;
 mod paths;
 mod state;
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
+mod tray;
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly")))]
+#[path = "tray_none.rs"]
 mod tray;
 mod views;
 
@@ -72,15 +76,23 @@ fn main() {
             })
             .expect("failed to open window");
 
-            // Terminal-launch feedback: closing the window is by design not
-            // an exit (the node keeps running like the Android foreground
-            // service); the tray menu is the way back in and the way out.
+            // Closing the window is not an exit while there is a tray (the
+            // node keeps running like the Android foreground service; the
+            // tray menu is the way back in and the way out). Without one
+            // (no StatusNotifierWatcher, as on stock GNOME, or a platform
+            // with no tray yet) nothing could reopen it, and the hidden
+            // process would keep the device locked: quit.
             cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+                if !cx.windows().is_empty() {
+                    return;
+                }
+                if tray::available() {
                     eprintln!(
                         "# Noscat keeps running in the system tray. Reopen or \
                          quit it from the tray menu (Show Noscat / Quit)."
                     );
+                } else {
+                    cx.quit();
                 }
             })
             .detach();

@@ -96,7 +96,7 @@ closes.
   Connect or Open Settings), the active tab's view, and the shortcuts
   (Ctrl+1..5 tabs, Escape closes the conversation or the Devices
   editors). It drains `Session::toasts` into window notifications, all bottom
-  center (set in `apply_theme`, 72 px up to clear the error strip and the
+  right (set in `apply_theme`, 72 px up to clear the error strip and the
   chat input): `Toast::Done` confirms an instant action (clipboard shared,
   device invited) and hides itself; `Toast::SendFailed` stays with Try
   again. A send in progress is not a toast: `views/send_status.rs` shows
@@ -118,7 +118,14 @@ closes.
 - `src/state.rs`: the `Session` entity: client lifetime, event pump, roster
   cache (synced from the client on mesh events, when listening starts and
   every 2 minutes; presence refreshed every 30 seconds), chat history, unread
-  counts, transfer state, forwards.
+  counts, transfer state, forwards. One teardown, `go_offline`: the client
+  is dropped on the background executor (its drop shuts the device down
+  and waits seconds), and everything tied to that client ends with it. A
+  `generation` counter drops what an older client still sends (events,
+  results of calls on it): each client numbers transfers, forwards and
+  terminal sessions from 1. Files are written by a saver every second,
+  off the UI thread (`state/store.rs`: sealed with the storage key,
+  atomic, owner-only; a file that does not load is kept as `.bad`).
 - `src/mesh.rs`: `prepare`/`join`/`device_npub`/`members_of`, blocking
   helpers over `noscat_client::Client`: they use the app's running client for
   the mesh directory, or run the device for the call (one device per
@@ -267,10 +274,8 @@ closes.
 - Order: the device list keeps noscat's members() order (this device,
   then by name, then unnamed; presence never reorders). The chat list
   shows every member, latest conversation first, then device order.
-- `Event::Stopped` means a background operation (listener, forward, the services proxy)
-  died; the UI must surface it and offer restart. A stopped `node` or
-  `listener` drops the client and goes offline, so the connect screen's
-  Connect is the restart.
+- `Event::Stopped` means a part of the running device died (the services
+  proxy, stdio); the UI surfaces it. The device itself keeps running.
 - Services (0.8.0) need no mode: `up` serves this computer's saved
   services and starts the client's `*.localhost` proxy, and adding or
   removing one is a client call (`Session::add_service`,

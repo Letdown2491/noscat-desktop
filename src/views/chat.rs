@@ -568,18 +568,6 @@ impl ChatView {
 
     /// Open the portal file picker in the background and start the transfer.
     fn pick_and_send_file(&mut self, peer: &str, cx: &mut Context<Self>) {
-        let peer = peer.to_string();
-        cx.spawn(async move |this, cx| {
-            let picked = cx
-                .background_executor()
-                .spawn(async move { rfd::FileDialog::new().pick_file() })
-                .await;
-            if let Some(path) = picked {
-                let _ = this.update(cx, |this, cx| {
-                    this.session.update(cx, |s, cx| s.send_file(&peer, path, cx));
-                });
-            }
-        })
-        .detach();
+        self.session.update(cx, |s, cx| s.pick_and_send_file(peer, cx));
     }
 }
