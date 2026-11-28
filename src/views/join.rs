@@ -284,6 +284,7 @@ impl JoinView {
                     ),
             )
             .children(self.error.clone().map(|e| {
+                let e = self.session.read(cx).scrub_npubs(&e);
                 Label::new(e).text_sm().text_color(crate::palette::danger())
             }))
     }

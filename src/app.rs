@@ -369,7 +369,7 @@ impl Render for NoscatApp {
                 // A restart (reachable toggled) keeps the tabs on
                 // screen.
                 session.mode != RunMode::Stopped || session.restarting,
-                session.last_error.clone(),
+                session.last_error.as_ref().map(|e| session.scrub_npubs(e)),
                 // The fix applies only while its own error is showing.
                 session
                     .error_action

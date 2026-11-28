@@ -141,13 +141,8 @@ impl DeviceEntry {
     pub fn display_name(&self) -> String {
         match &self.name {
             Some(n) => n.clone(),
-            None => {
-                let tail: String = self.npub.chars().rev().take(8).collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect();
-                format!("device {tail}")
-            }
+            // Never a piece of the npub (AGENTS.md rule 2).
+            None => "Unnamed device".to_string(),
         }
     }
 
@@ -254,6 +249,62 @@ pub const SENT_SHOWN_MS: u64 = 4000;
 
 /// The short form of an npub that join screens and approve prompts show
 /// to compare: "npub1abcdefg...uvwxyz".
+/// Text from the client (errors, mostly) as the UI may show it (AGENTS.md
+/// rule 2): an npub anywhere becomes the device's name (`name_of`, else
+/// "another device"), 64 hex digits (a key) become "a key", and a socket
+/// address (`127.0.0.1:7080`, `[::1]:7080`) becomes "port 7080".
+pub fn user_text(text: &str, name_of: impl Fn(&str) -> Option<String>) -> String {
+    const BECH32: &str = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let boundary = !out.ends_with(|p: char| p.is_ascii_alphanumeric() || p == '.');
+        if let Some(tail) = rest.strip_prefix("npub1") {
+            let n = tail.chars().take_while(|c| BECH32.contains(*c)).count();
+            if n >= 20 {
+                let npub = &rest[..5 + n];
+                out.push_str(&name_of(npub).unwrap_or_else(|| "another device".into()));
+                rest = &rest[5 + n..];
+                continue;
+            }
+        }
+        if boundary {
+            let hex = rest.chars().take_while(char::is_ascii_hexdigit).count();
+            if hex >= 64 {
+                out.push_str("a key");
+                rest = &rest[hex..];
+                continue;
+            }
+            if let Some((len, port)) = socket_addr_at(rest) {
+                out.push_str(&format!("port {port}"));
+                rest = &rest[len..];
+                continue;
+            }
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// A socket address at the start of `s`: its length and port.
+fn socket_addr_at(s: &str) -> Option<(usize, u16)> {
+    let (host_len, ok) = if let Some(v6) = s.strip_prefix('[') {
+        let end = v6.find(']')?;
+        (end + 2, v6[..end].parse::<std::net::Ipv6Addr>().is_ok())
+    } else {
+        let end = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
+        (end, s[..end].parse::<std::net::Ipv4Addr>().is_ok())
+    };
+    if !ok {
+        return None;
+    }
+    let digits = s[host_len..].strip_prefix(':')?;
+    let n = digits.chars().take_while(char::is_ascii_digit).count();
+    let port = digits[..n].parse::<u16>().ok()?;
+    Some((host_len + 1 + n, port))
+}
+
 pub fn short_id(npub: &str) -> String {
     if npub.len() > 20 {
         format!("{}...{}", &npub[..12], &npub[npub.len() - 6..])
@@ -1193,25 +1244,10 @@ impl Session {
             .unwrap_or_else(|| "device".to_string())
     }
 
-    /// Replace any npub in a user-facing message with the device's name:
-    /// identity strings are not user information, even in errors.
-    fn scrub_npubs(&self, text: &str) -> String {
-        text.split_whitespace()
-            .map(|word| {
-                let core = word.trim_end_matches(|c: char| ",.;:!?)(".contains(c));
-                if core.starts_with("npub1") {
-                    let trail = &word[core.len()..];
-                    if self.roster.iter().any(|d| d.npub == core) {
-                        format!("{}{}", self.peer_name(core), trail)
-                    } else {
-                        format!("another device{trail}")
-                    }
-                } else {
-                    word.to_string()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
+    /// A message as the UI may show it: npubs anywhere become the
+    /// device's name, keys and socket addresses go (see [`user_text`]).
+    pub fn scrub_npubs(&self, text: &str) -> String {
+        user_text(text, |npub| self.roster.iter().find(|d| d.npub == npub).map(DeviceEntry::display_name))
     }
 
     /// Client error text as a human reads it: the wire's jargon becomes a
@@ -1909,6 +1945,22 @@ mod tests {
         assert_eq!(v, vec![7, 8, 9]);
         trim_front(&mut v, 5);
         assert_eq!(v, vec![7, 8, 9]);
+    }
+
+    #[test]
+    fn user_text_hides_identities_keys_and_addresses() {
+        let npub = format!("npub1{}", "q".repeat(58));
+        let named = |n: &str| (n == npub).then(|| "laptop".to_string());
+        assert_eq!(user_text(&format!("no route to {npub}"), named), "no route to laptop");
+        assert_eq!(user_text(&format!("(peer={npub}) gone"), named), "(peer=laptop) gone");
+        let other = format!("npub1{}", "p".repeat(58));
+        assert_eq!(user_text(&format!("{other}: refused"), named), "another device: refused");
+        assert_eq!(user_text(&format!("key {} bad", "ab".repeat(32)), named), "key a key bad");
+        assert_eq!(user_text("127.0.0.1:7080: address in use", named), "port 7080: address in use");
+        assert_eq!(user_text("bind [::1]:7080 failed", named), "bind port 7080 failed");
+        // Not addresses or keys: versions, times, short hex, plain words.
+        let plain = "noscat 0.8.0 at 12:30, id ab12, npub1short";
+        assert_eq!(user_text(plain, named), plain);
     }
 
     #[test]

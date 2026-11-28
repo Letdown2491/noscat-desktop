@@ -55,7 +55,12 @@ closes.
    ports-as-socket-addrs, hex keys, or identity strings (npubs) into what
    the UI renders: identity is shown as a scannable QR or a copy action
    ("device ID"), device names and human presence text stand in for
-   crypto material, and short-npub display helpers are banned.
+   crypto material, and short-npub display helpers are banned. The one
+   exception is `short_id`, shown only to compare a join request (the
+   joining device's ID against the approving device's: a security check,
+   matched against the CLI's full npub). Text from the client goes
+   through `Session::scrub_npubs` (`user_text`) before it is shown:
+   npubs become names, keys and socket addresses go.
 3. **No em or en dashes anywhere in the repo, and no hyphen standing in
    for one** (" - " between words): use a colon, semicolon, comma or
    parentheses. Applies to code comments, UI text, docs, commit messages,
