@@ -192,7 +192,9 @@ Linux):
 - `chats.json`: chat history, the newest 500 messages per conversation.
   Forget mesh deletes it. Like `transfers.json` and `members.json`, it is
   encrypted with the keyring's key when there is one, and owner-only.
-  A file that does not load is kept beside it as `<name>.bad`.
+  A file that does not load is kept beside it as `<name>.bad`. With the
+  keyring locked the encrypted files are left as they are (nothing is
+  saved over them that run), and the app says so.
 - `transfers.json`: the Files history: the last 100 sends, and the sender
   of each of the last 500 received files. Forget mesh deletes it.
 - Inbound files land in `~/Downloads/noscat` (or `inbox/` under the data dir

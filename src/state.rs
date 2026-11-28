@@ -247,8 +247,6 @@ pub struct Transfer {
 /// How long a finished send stays on its device's row.
 pub const SENT_SHOWN_MS: u64 = 4000;
 
-/// The short form of an npub that join screens and approve prompts show
-/// to compare: "npub1abcdefg...uvwxyz".
 /// Text from the client (errors, mostly) as the UI may show it (AGENTS.md
 /// rule 2): an npub anywhere becomes the device's name (`name_of`, else
 /// "another device"), 64 hex digits (a key) become "a key", and a socket
@@ -305,6 +303,9 @@ fn socket_addr_at(s: &str) -> Option<(usize, u16)> {
     Some((host_len + 1 + n, port))
 }
 
+/// The short form of an npub that join screens and approve prompts show
+/// to compare: "npub1abcdefg...uvwxyz" (rule 2's one exception, see
+/// AGENTS.md).
 pub fn short_id(npub: &str) -> String {
     if npub.len() > 20 {
         format!("{}...{}", &npub[..12], &npub[npub.len() - 6..])
@@ -342,15 +343,15 @@ const RECEIVED_KEEP: usize = 500;
 /// Messages kept per conversation in `chats.json`.
 const CHAT_KEEP: usize = 500;
 
-fn load_chats() -> BTreeMap<String, Vec<ChatMessage>> {
-    let mut c: BTreeMap<String, Vec<ChatMessage>> = store::load(&paths::chats_file());
+fn load_chats() -> Result<BTreeMap<String, Vec<ChatMessage>>, store::Locked> {
+    let mut c: BTreeMap<String, Vec<ChatMessage>> = store::load(&paths::chats_file())?;
     // A send that never resolved before the app stopped did not go out.
     for m in c.values_mut().flatten() {
         if m.state == MessageState::Sending {
             m.state = MessageState::Failed;
         }
     }
-    c
+    Ok(c)
 }
 
 /// Show a desktop notification. Off the UI thread: it talks to the
@@ -367,15 +368,15 @@ fn notify(title: String, body: String) {
     });
 }
 
-fn load_transfers() -> Vec<Transfer> {
-    let mut v: Vec<Transfer> = store::load(&paths::transfers_file());
+fn load_transfers() -> Result<Vec<Transfer>, store::Locked> {
+    let mut v: Vec<Transfer> = store::load(&paths::transfers_file())?;
     // Whatever was running when the app last stopped did not finish.
     for t in &mut v {
         if t.state == TransferState::Active {
             t.state = TransferState::Failed;
         }
     }
-    v
+    Ok(v)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -515,6 +516,14 @@ pub struct Session {
     generation: u64,
     /// Files with changes the saver has not written yet.
     unsaved: Unsaved,
+    /// Files sealed with a key this run lacks (the keyring locked): never
+    /// written over, so their contents survive until it opens again.
+    locked: Unsaved,
+    /// Writes the files in order, from the saver and on quit.
+    writer: std::sync::Arc<store::Writer>,
+    /// Batches taken so far, and Forgets done (see [`store::Batch`]).
+    save_seq: u64,
+    save_epoch: u64,
     /// When the last join request notification went out.
     join_notified: Option<std::time::Instant>,
 }
@@ -530,7 +539,19 @@ struct Unsaved {
 impl Session {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let settings = Settings::load();
-        let roster: Vec<DeviceEntry> = store::load(&paths::roster_file());
+        let mut locked = Unsaved::default();
+        let roster: Vec<DeviceEntry> = store::load(&paths::roster_file()).unwrap_or_else(|_| {
+            locked.roster = true;
+            Vec::new()
+        });
+        let conversations = load_chats().unwrap_or_else(|_| {
+            locked.chats = true;
+            BTreeMap::new()
+        });
+        let transfers = load_transfers().unwrap_or_else(|_| {
+            locked.transfers = true;
+            Vec::new()
+        });
         // The mesh state is there once the device joined (or got ready to):
         // a start then does no harm, and the cache may be lost.
         let has_state = paths::mesh_dir().join("mesh-state.json").exists();
@@ -538,10 +559,16 @@ impl Session {
         // shows its npub, the key package publishes under it, and the
         // client runs on it, so an invite for the shown npub always
         // reaches the running device.
-        let (my_npub, last_error) = match crate::mesh::device_npub(&paths::mesh_dir()) {
+        let (my_npub, mut last_error) = match crate::mesh::device_npub(&paths::mesh_dir()) {
             Ok(npub) => (Some(npub), None),
             Err(e) => (None, Some(format!("identity: {e}"))),
         };
+        if last_error.is_none() && (locked.chats || locked.transfers || locked.roster) {
+            last_error = Some(
+                "Saved chats and history are encrypted and the keyring could not open them. They are kept as they are; unlock the keyring and restart Noscat to see them."
+                    .into(),
+            );
+        }
         let mut session = Self {
             client: None,
             mode: RunMode::Stopped,
@@ -552,9 +579,9 @@ impl Session {
             listen_port: None,
             settings,
             roster,
-            conversations: load_chats(),
+            conversations,
             unread: BTreeMap::new(),
-            transfers: load_transfers(),
+            transfers,
             forwards: Vec::new(),
             join_requests: Vec::new(),
             window_active: true,
@@ -575,9 +602,16 @@ impl Session {
             in_mesh: false,
             generation: 0,
             unsaved: Unsaved::default(),
+            locked,
+            writer: std::sync::Arc::default(),
+            save_seq: 0,
+            save_epoch: 0,
             join_notified: None,
         };
-        session.in_mesh = !session.roster.is_empty();
+        // Until the client says (sync_roster): the cached roster, or a
+        // locked one (sealed, so there was a mesh to cache). A lost cache
+        // is corrected once the auto-connect below has the device running.
+        session.in_mesh = !session.roster.is_empty() || session.locked.roster;
         session.sync_roster(cx);
         session.spawn_sync_timer(cx);
         session.spawn_network_watch(cx);
@@ -586,7 +620,10 @@ impl Session {
         session.spawn_saver(cx);
         // Whatever the saver has not written yet goes out on quit.
         cx.on_app_quit(|s, _| {
-            store::write_all(s.take_unsaved());
+            // Waits for a write under way; an older batch still to come
+            // is dropped by the writer.
+            let batch = s.take_unsaved();
+            s.writer.write(batch);
             async {}
         })
         .detach();
@@ -604,17 +641,20 @@ impl Session {
     fn spawn_saver(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
-            let Ok(jobs) = this.update(cx, |s, _| s.take_unsaved()) else { break };
-            if !jobs.is_empty() {
-                cx.background_executor().spawn(async move { store::write_all(jobs) }).await;
+            let Ok((batch, writer)) = this.update(cx, |s, _| (s.take_unsaved(), s.writer.clone())) else { break };
+            if !batch.jobs.is_empty() {
+                cx.background_executor().spawn(async move { writer.write(batch) }).await;
             }
         })
         .detach();
     }
 
     /// The changed files' contents, clearing the marks.
-    fn take_unsaved(&mut self) -> store::Jobs {
-        let u = std::mem::take(&mut self.unsaved);
+    fn take_unsaved(&mut self) -> store::Batch {
+        let mut u = std::mem::take(&mut self.unsaved);
+        u.chats &= !self.locked.chats;
+        u.transfers &= !self.locked.transfers;
+        u.roster &= !self.locked.roster;
         let mut jobs = Vec::new();
         if u.chats {
             let trimmed: BTreeMap<&String, &Vec<ChatMessage>> =
@@ -633,7 +673,8 @@ impl Session {
                 jobs.push((paths::roster_file(), json));
             }
         }
-        jobs
+        self.save_seq += 1;
+        store::Batch { epoch: self.save_epoch, seq: self.save_seq, jobs }
     }
 
     /// Refresh the roster every two minutes for the life of the app, like
@@ -691,7 +732,9 @@ impl Session {
             let mut was_shown = false;
             loop {
                 let Ok((shown, ports)) = this.update(cx, |s, _| {
-                    (s.tab == Tab::Services && s.window_active, s.services.iter().map(|s| s.port).collect::<Vec<u16>>())
+                    // On screen, focused or not (a terminal beside it may be
+                    // starting the server being watched).
+                    (s.tab == Tab::Services && s.main_window.is_some(), s.services.iter().map(|s| s.port).collect::<Vec<u16>>())
                 }) else {
                     break;
                 };
@@ -804,15 +847,17 @@ impl Session {
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
-                s.starting = false;
-                s.restarting = false;
                 if s.generation != generation {
+                    // Superseded (a disconnect, or a newer start that owns
+                    // the flags now): only the client goes.
                     if let Ok((client, ..)) = started {
                         cx.background_executor().spawn(async move { drop(client) }).detach();
                     }
                     cx.notify();
                     return;
                 }
+                s.starting = false;
+                s.restarting = false;
                 match started {
                     Ok((client, npub, events, mode)) => {
                         s.client = Some(client);
@@ -894,9 +939,10 @@ impl Session {
     /// Drop the running client, wait for it to release the device dir and
     /// its port, then start again.
     fn restart(&mut self, cx: &mut Context<Self>) {
-        self.restarting = true;
         self.go_offline(cx);
+        self.restarting = true;
         self.starting = true;
+        let generation = self.generation;
         cx.notify();
         cx.spawn(async move |this, cx| {
             // The dropped client releases the device dir and its port.
@@ -911,6 +957,10 @@ impl Session {
                 })
                 .await;
             let _ = this.update(cx, |s, cx| {
+                // A disconnect meanwhile wins (and cleared the flags).
+                if s.generation != generation {
+                    return;
+                }
                 s.starting = false;
                 s.start_node(cx);
             });
@@ -935,6 +985,10 @@ impl Session {
     /// anything the old client still sends is dropped (`generation`).
     fn go_offline(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
+        // A start under way is superseded: its result is dropped, so it
+        // must not keep the app "connecting".
+        self.starting = false;
+        self.restarting = false;
         if let Some(client) = self.client.take() {
             cx.background_executor().spawn(async move { drop(client) }).detach();
         }
@@ -1007,16 +1061,19 @@ impl Session {
             let _ = this.update(cx, |s, cx| {
                 s.forgetting = false;
                 s.in_mesh = false;
-                s.roster.clear();
-                // Nothing left to save: the files go below.
+                // Nothing left to save: the files go, after any write under
+                // way, and no batch from before this is written after.
                 s.unsaved = Unsaved::default();
-                let _ = std::fs::remove_file(paths::roster_file());
+                s.locked = Unsaved::default();
+                s.save_epoch += 1;
+                let (writer, epoch) = (s.writer.clone(), s.save_epoch);
+                let files = [paths::roster_file(), paths::chats_file(), paths::transfers_file()];
+                cx.background_executor().spawn(async move { writer.forget(epoch, &files) }).detach();
+                s.roster.clear();
                 s.conversations.clear();
-                let _ = std::fs::remove_file(paths::chats_file());
                 s.unread.clear();
                 s.active_chat = None;
                 s.transfers.clear();
-                let _ = std::fs::remove_file(paths::transfers_file());
                 s.forwards.clear();
                 s.join_requests.clear();
                 s.services.clear();
@@ -1334,7 +1391,7 @@ impl Session {
                     s.toasts.push(Toast::Done(format!("Members now see {name}")));
                 }
                 s.refresh_services(cx);
-                done(res.err().map(|e| e.to_string()), cx);
+                done(res.err().map(|e| s.scrub_npubs(&e.to_string())), cx);
                 cx.notify();
             });
         })
@@ -1855,7 +1912,7 @@ const PORT_WATCH_FAST: std::time::Duration = std::time::Duration::from_secs(5);
 const PORT_WATCH_SLOW: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Drop the oldest entries of `v` past `keep`.
-fn trim_front<T>(v: &mut Vec<T>, keep: usize) {
+pub fn trim_front<T>(v: &mut Vec<T>, keep: usize) {
     let extra = v.len().saturating_sub(keep);
     if extra > 0 {
         v.drain(..extra);

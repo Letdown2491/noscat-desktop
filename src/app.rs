@@ -106,14 +106,14 @@ const TOASTS_SHOWN: usize = 3;
 
 impl NoscatApp {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Queued while the window was closed: only the newest few are
+        // still worth a notification. Once open, every toast shows.
+        session.update(cx, |s, _| crate::state::trim_front(&mut s.toasts, TOASTS_SHOWN));
         // Re-render whenever session state changes, and turn queued
         // confirmations into notifications (they need the window).
         cx.observe_in(&session, window, |_, session, window, cx| {
             let toasts = session.update(cx, |s, _| std::mem::take(&mut s.toasts));
-            // Queued while the window was closed: only the newest few are
-            // still worth a notification.
-            let stale = toasts.len().saturating_sub(TOASTS_SHOWN);
-            for toast in toasts.into_iter().skip(stale) {
+            for toast in toasts {
                 let note = match toast {
                     Toast::Done(text) => Notification::success(text),
                     Toast::ServiceRemoved(service) => {
@@ -188,6 +188,14 @@ impl NoscatApp {
         window.focus(&focus, cx);
         let handle = window.window_handle();
         session.update(cx, |s, _| s.main_window = Some(handle));
+        // Closed to the tray: nothing on screen to keep current.
+        cx.on_release(|this, cx| {
+            this.session.update(cx, |s, _| {
+                s.main_window = None;
+                s.window_active = false;
+            });
+        })
+        .detach();
         let join = cx.new(|cx| JoinView::new(session.clone(), window, cx));
         let devices = cx.new(|cx| DevicesView::new(session.clone(), window, cx));
         let chat = cx.new(|cx| ChatView::new(session.clone(), window, cx));

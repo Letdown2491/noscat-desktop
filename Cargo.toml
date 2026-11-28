@@ -68,10 +68,7 @@ image = { version = "0.25", default-features = false }
 jiff = "1"
 
 # File picker: XDG desktop portal (works on Wayland, no GTK at build time).
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
-
-# The storage key's randomness (keystore.rs), on every platform.
-getrandom = "0.3"
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
 anyhow = "1"
 
@@ -86,8 +83,11 @@ base64 = "0.22"
 # messages, files received in the background, join requests.
 notify-rust = { version = "~4.11", default-features = false, features = ["z"] }
 
-# Freedesktop only (Linux and the BSDs): the tray and the keyring.
+# Freedesktop only (Linux and the BSDs, `cfg(freedesktop)` in the code, see
+# build.rs): the tray and the keyring.
 [target.'cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+# The storage key's randomness, made only where a keyring keeps it.
+getrandom = "0.3"
 # System tray over StatusNotifierItem (KDE/freedesktop spec). The blocking
 # API runs on its own thread; tokio is its zbus backend (and our mesh
 # helpers already pull tokio).

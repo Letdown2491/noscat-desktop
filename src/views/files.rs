@@ -39,21 +39,6 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// "14:05" today, "Nov 24 14:05" before.
-fn when(at_ms: u64) -> String {
-    let Ok(ts) = jiff::Timestamp::from_millisecond(at_ms as i64) else {
-        return String::new();
-    };
-    let tz = jiff::tz::TimeZone::system();
-    let at = ts.to_zoned_datetime(tz.clone());
-    let today = jiff::Timestamp::now().to_zoned_datetime(tz).date();
-    if at.date() == today {
-        at.strftime("%H:%M").to_string()
-    } else {
-        at.strftime("%b %-d %H:%M").to_string()
-    }
-}
-
 /// An icon for the file's kind, from its extension.
 fn file_icon(name: &str) -> IconName {
     let ext = Path::new(name)
@@ -139,6 +124,11 @@ pub struct FilesView {
     inbox: Vec<InboxFile>,
     listed_at: Option<Instant>,
     listed_done: usize,
+    /// A listing is being read on the background executor.
+    listing: bool,
+    /// Sent files still on disk (Send again needs the file), read with
+    /// the inbox listing.
+    sent_present: std::collections::HashSet<PathBuf>,
     /// The inbox file waiting for its delete confirmation.
     confirm_delete: Option<PathBuf>,
     /// Speed samples of active transfers, by (outbound, client id).
@@ -153,18 +143,40 @@ impl FilesView {
             inbox: Vec::new(),
             listed_at: None,
             listed_done: 0,
+            listing: false,
+            sent_present: std::collections::HashSet::new(),
             confirm_delete: None,
             rates: HashMap::new(),
         }
     }
 
-    fn relist(&mut self, done: usize) {
+    /// Re-read the inbox (and which sent files remain) when stale, off the
+    /// UI thread: the inbox is often a big folder, and render runs up to
+    /// every frame during a transfer. The result re-renders.
+    fn relist(&mut self, done: usize, sent: Vec<PathBuf>, cx: &mut Context<Self>) {
         let stale = self.listed_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1));
-        if stale || done != self.listed_done {
-            self.inbox = list_inbox(&paths::inbox_dir());
-            self.listed_at = Some(Instant::now());
-            self.listed_done = done;
+        if self.listing || !(stale || done != self.listed_done) {
+            return;
         }
+        self.listing = true;
+        self.listed_at = Some(Instant::now());
+        self.listed_done = done;
+        cx.spawn(async move |this, cx| {
+            let (inbox, present) = cx
+                .background_executor()
+                .spawn(async move {
+                    let present = sent.into_iter().filter(|p| p.exists()).collect();
+                    (list_inbox(&paths::inbox_dir()), present)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.listing = false;
+                this.inbox = inbox;
+                this.sent_present = present;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 
@@ -205,7 +217,8 @@ impl Render for FilesView {
         let done = transfers.iter().filter(|t| !t.outbound && t.state == TransferState::Done).count();
         let names: Vec<String> = transfers.iter().map(|t| name_of(&t.peer)).collect();
         let _ = session;
-        self.relist(done);
+        let sent: Vec<PathBuf> = transfers.iter().filter(|t| t.outbound).filter_map(|t| t.path.clone()).collect();
+        self.relist(done, sent, cx);
         self.sample_rates(&transfers);
 
         let me = cx.entity().downgrade();
@@ -243,14 +256,16 @@ impl Render for FilesView {
         }
 
         if self.side == Side::Received {
+            // The sender of each file this app received (the newest
+            // receive of a path wins), looked up once, not per file.
+            let senders: HashMap<&Path, &String> = transfers
+                .iter()
+                .zip(&names)
+                .filter(|(t, _)| !t.outbound && t.state == TransferState::Done)
+                .filter_map(|(t, n)| Some((t.path.as_deref()?, n)))
+                .collect();
             for f in self.inbox.clone() {
-                // The sender, when this app received it.
-                let from = transfers
-                    .iter()
-                    .zip(&names)
-                    .rev()
-                    .find(|(t, _)| !t.outbound && t.state == TransferState::Done && t.path.as_deref() == Some(f.path.as_path()))
-                    .map(|(_, n)| n.clone());
+                let from = senders.get(f.path.as_path()).map(|n| (*n).clone());
                 rows += 1;
                 list = list.child(self.inbox_row(rows, f, from, cx));
             }
@@ -345,10 +360,10 @@ impl FilesView {
         };
         let detail = match self.rate_text(t).filter(|_| active) {
             Some(rate) => format!("{direction} {peer} · {size} · {rate}"),
-            None => format!("{direction} {peer} · {size} · {}", when(t.at_ms)),
+            None => format!("{direction} {peer} · {size} · {}", crate::timefmt::clock_with_day(t.at_ms)),
         };
         let id = t.id;
-        let resendable = t.outbound && !active && t.path.as_ref().is_some_and(|p| p.exists());
+        let resendable = t.outbound && !active && t.path.as_ref().is_some_and(|p| self.sent_present.contains(p));
 
         let body = div()
             .flex()
@@ -418,7 +433,7 @@ impl FilesView {
             detail.push(format!("from {from}"));
         }
         detail.push(human_size(f.size));
-        detail.push(when(f.at_ms));
+        detail.push(crate::timefmt::clock_with_day(f.at_ms));
         let confirming = self.confirm_delete.as_deref() == Some(f.path.as_path());
         let open_path = f.path.clone();
         let show_path = f.path.clone();
@@ -458,9 +473,19 @@ impl FilesView {
                     .danger()
                     .compact()
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        let _ = std::fs::remove_file(&delete_path);
                         this.confirm_delete = None;
-                        this.listed_at = None;
+                        // Gone from the list now; the disk catches up off
+                        // the UI thread, then the listing is read again.
+                        this.inbox.retain(|f| f.path != delete_path);
+                        let path = delete_path.clone();
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor().spawn(async move { std::fs::remove_file(&path) }).await.ok();
+                            let _ = this.update(cx, |this, cx| {
+                                this.listed_at = None;
+                                cx.notify();
+                            });
+                        })
+                        .detach();
                         cx.notify();
                     }))
             } else {

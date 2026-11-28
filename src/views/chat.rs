@@ -19,25 +19,8 @@ use crate::palette;
 use crate::state::{MessageState, Presence, Session};
 use crate::views::devices::avatar;
 
-/// Local clock time for a bubble timestamp, e.g. "14:05". Empty when the
-/// timestamp is unusable (never expected).
-fn clock_time(at_ms: u64) -> String {
-    let Ok(ts) = jiff::Timestamp::from_millisecond(at_ms as i64) else {
-        return String::new();
-    };
-    ts.to_zoned_datetime(jiff::tz::TimeZone::system())
-        .strftime("%H:%M")
-        .to_string()
-}
-
 /// Consecutive messages from one sender this close together form a group.
 const GROUP_WINDOW_MS: u64 = 5 * 60 * 1000;
-
-/// The local calendar date of a timestamp.
-fn local_date(at_ms: u64) -> Option<jiff::civil::Date> {
-    let ts = jiff::Timestamp::from_millisecond(at_ms as i64).ok()?;
-    Some(ts.to_zoned_datetime(jiff::tz::TimeZone::system()).date())
-}
 
 /// A day divider: "Today", "Yesterday", then "Mon, Nov 23" (with the
 /// year once it is not this year's).
@@ -51,20 +34,6 @@ fn day_label(day: jiff::civil::Date) -> String {
         day.strftime("%a, %b %-d").to_string()
     } else {
         day.strftime("%a, %b %-d, %Y").to_string()
-    }
-}
-
-/// The list's time column: the clock today, the date before.
-fn list_time(at_ms: u64) -> String {
-    let Ok(ts) = jiff::Timestamp::from_millisecond(at_ms as i64) else {
-        return String::new();
-    };
-    let tz = jiff::tz::TimeZone::system();
-    let at = ts.to_zoned_datetime(tz.clone());
-    if at.date() == jiff::Timestamp::now().to_zoned_datetime(tz).date() {
-        at.strftime("%H:%M").to_string()
-    } else {
-        at.strftime("%b %-d").to_string()
     }
 }
 
@@ -259,7 +228,7 @@ impl ChatView {
                         .gap_1()
                         .flex_shrink_0()
                         .children(last.as_ref().map(|(_, at_ms, _)| {
-                            Label::new(list_time(*at_ms))
+                            Label::new(crate::timefmt::clock_or_day(*at_ms))
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
                         }))
@@ -344,7 +313,7 @@ impl ChatView {
         // inside it, room between groups, and a divider for each new day.
         let mut prev: Option<(bool, u64, jiff::civil::Date)> = None;
         for (index, m) in messages.into_iter().enumerate() {
-            let day = local_date(m.at_ms);
+            let day = crate::timefmt::local_date(m.at_ms);
             let new_day = prev.is_none_or(|(_, _, d)| Some(d) != day.map(|d| d));
             if new_day {
                 if let Some(day) = day {
@@ -374,7 +343,7 @@ impl ChatView {
                 });
             prev = day.map(|d| (m.outbound, m.at_ms, d));
 
-            let time = clock_time(m.at_ms);
+            let time = crate::timefmt::clock(m.at_ms);
             let meta = match m.state {
                 MessageState::Sending => format!("{time} · sending"),
                 MessageState::Delivered if Some(index) == last_delivered => format!("{time} · delivered"),

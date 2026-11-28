@@ -355,7 +355,7 @@ impl Session {
                 let text = match (code, error) {
                     (Some(0), _) => "The session ended.".to_string(),
                     (Some(c), _) => format!("The shell exited with status {c}."),
-                    (None, Some(e)) => format!("The connection was lost: {}", Session::human_reason(&e)),
+                    (None, Some(e)) => self.scrub_npubs(&format!("The connection was lost: {}", Session::human_reason(&e))),
                     (None, None) => "The session ended.".to_string(),
                 };
                 match self.control.viewers.iter().position(|v| v.session == Some(session)) {

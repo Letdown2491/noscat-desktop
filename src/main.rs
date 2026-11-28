@@ -7,9 +7,10 @@ mod palette;
 mod ui;
 mod paths;
 mod state;
-#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
+mod timefmt;
+#[cfg(freedesktop)]
 mod tray;
-#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly")))]
+#[cfg(not(freedesktop))]
 #[path = "tray_none.rs"]
 mod tray;
 mod views;

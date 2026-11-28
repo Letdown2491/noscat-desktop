@@ -130,7 +130,12 @@ closes.
   results of calls on it): each client numbers transfers, forwards and
   terminal sessions from 1. Files are written by a saver every second,
   off the UI thread (`state/store.rs`: sealed with the storage key,
-  atomic, owner-only; a file that does not load is kept as `.bad`).
+  atomic, owner-only; a file that does not load is kept as `.bad`; a
+  sealed one the keyring cannot open is `Locked`, left alone and never
+  written over). `store::Writer` orders the writes: the quit flush and
+  the saver never put an older batch over a newer one, and Forget's
+  deletes come after any write under way. `cfg(freedesktop)` (build.rs)
+  is Linux and the BSDs: the tray and the keyring.
 - `src/mesh.rs`: `prepare`/`join`/`device_npub`/`members_of`, blocking
   helpers over `noscat_client::Client`: they use the app's running client for
   the mesh directory, or run the device for the call (one device per

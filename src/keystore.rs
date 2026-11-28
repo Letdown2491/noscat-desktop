@@ -41,12 +41,12 @@ fn files_sealed() -> bool {
 /// The key from the keyring, created there on first use. `Ok(None)`: the
 /// keyring has none. Secret Service (D-Bus) on Linux and the BSDs; the
 /// other platforms have no keyring here yet, so their files stay plain.
-#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly")))]
+#[cfg(not(freedesktop))]
 fn keyring_key(_create: bool) -> Result<Option<[u8; 32]>, String> {
     Err("no keyring support on this platform yet".into())
 }
 
-#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))]
+#[cfg(freedesktop)]
 fn keyring_key(create: bool) -> Result<Option<[u8; 32]>, String> {
     use secret_service::blocking::SecretService;
     use secret_service::EncryptionType;
