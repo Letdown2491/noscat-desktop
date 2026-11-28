@@ -178,7 +178,7 @@ impl DeviceEntry {
         match self.state {
             crate::mesh::MemberState::Pending if !self.connected => return "joining (invitation sent)".to_string(),
             crate::mesh::MemberState::NeverJoined => {
-                return "never joined: remove it and invite it again".to_string();
+                return "never joined: join again from that device".to_string();
             }
             _ => {}
         }

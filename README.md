@@ -173,8 +173,11 @@ Linux):
 
 - `device/`: this app's device: `identity.nsec` (its own Noscat identity,
   mode 0600, generated on first run, separate from the CLI's so the desktop
-  app is its own device), the mesh state (`mesh-state.json`,
-  `relay-sync.json`) and a `lock` file (one running device per directory).
+  app is its own device), the mesh state (`mesh-state.json`, its rollback
+  history `mesh-history.json`, and `relay-sync.json`), this computer's
+  saved services (`services.json`), the URL names the services proxy has
+  seen (`url-names.json`, so an old device name redirects for 30 days)
+  and a `lock` file (one running device per directory).
   Membership is what lets other devices reach it.
 - `members.json`: the cached member list so startup renders instantly.
 - `settings.json`: device name and options, including **Reachable from
@@ -182,7 +185,8 @@ Linux):
   for devices on other networks, like `noscat up --reachable`. It binds UDP
   41641, which the router must forward to it; one reachable device per
   mesh is enough.
-- `device/identity.nsec` and `device/mesh-state.json` are encrypted with a
+- `device/identity.nsec`, `device/mesh-state.json` and
+  `device/mesh-history.json` are encrypted with a
   key kept in the desktop keyring (GNOME Keyring, KWallet, KeePassXC);
   without a keyring they stay plain, and Settings says which.
 - `device/access.json`: Settings > Access, the rules for what each device
