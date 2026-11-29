@@ -39,11 +39,12 @@ closes.
    it belongs in the noscat repo's `noscat-client` crate, published to
    crates.io, then bumped here. `src/mesh.rs` is app-layer glue over
    `noscat-client` (the same shape as the FFI crate's `mesh_*` functions),
-   not protocol code. To build against unreleased noscat changes, add a
-   temporary `[patch.crates-io]` pointing `noscat-client` and `noscat-core`
-   at noscat's `main` branch or the local checkout (`../noscat/crates/...`,
-   mounted at `/noscat` in the container; README, Building), and drop it
-   before the next release.
+   not protocol code. To build against unreleased noscat changes, in
+   `[patch.crates-io]` temporarily point `noscat-client` and `noscat-core`
+   at the local checkout (`../noscat/crates/...`, mounted at `/noscat` in
+   the container; README, Building) and `nvpn-fips-core` at its
+   `third_party/`. A release drops the two noscat lines and takes
+   `nvpn-fips-core` from the noscat tag (noscat's `docs/releasing.md`).
    The upstream API contract is `API.md` in the
    [noscat repo](https://github.com/Letdown2491/noscat/blob/main/API.md):
    consult it before touching event handling, the client surface, or mesh
@@ -150,9 +151,9 @@ closes.
   `devices` (sections THIS COMPUTER and OTHER DEVICES; this computer's
   row: Rename, Settings with the name focused (`Session::focus_name`);
   Offer a service, the Services tab. Under each device, its services (a
-  link to the Services tab). Other rows: Chat, Send a file,
-  port, Share my clipboard (previews the text before sending), always
-  visible and on right-click; alone in the mesh, an empty state with
+  link to the Services tab). Other rows: Chat, Send a file, Share my
+  clipboard (previews the text before sending) and, on devices that offer
+  one, Open a terminal, always visible and on right-click; alone in the mesh, an empty state with
   Invite a device. `open_pairing_dialog` is the shared Invite dialog),
   `chat` (day dividers, messages from one sender within 5 minutes
   grouped, a hover delete icon beside each bubble), `files` (file-type
@@ -268,14 +269,16 @@ closes.
   `Presence::Connecting` ("connecting...", grey) for `CONNECT_GRACE`
   (45 s) after the client starts, since the first dial round is still
   running. The client re-dials online members every
-  30 s while running and emits `Roster` on every connection change.
+  30 s while running (backing off to 10 minutes for one it cannot reach)
+  and emits `Roster` on every connection change.
 - `keystore::init` runs first in `main`: a 32-byte storage key from the
   Secret Service keyring (created there on first use) goes to
-  `noscat_client::set_storage_key`, sealing `identity.nsec` and
-  `mesh-state.json`; plain files migrate. No keyring: plain files, as
+  `noscat_client::set_storage_key`, sealing `identity.nsec`,
+  `mesh-state.json`, `mesh-history.json`, `access.json`, `services.json`
+  and `url-names.json`; plain files migrate. No keyring: plain files, as
   before. Sealed files whose key cannot be read: the key is never
   replaced, the device refuses to start, Settings says why. Settings >
-  Diagnostics shows which.
+  Network > Device keys shows which.
 - Chat is asynchronous: the optimistic bubble is marked delivered on
   `ChatDelivered` (the member acknowledged it), and failure surfaces as
   `ChatFailed`. A failed message offers Try again (the failed bubble goes,

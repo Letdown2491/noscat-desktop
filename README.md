@@ -1,22 +1,50 @@
 # Noscat for desktop
 
-Desktop client for [Noscat](https://github.com/Letdown2491/noscat), a
-private device mesh on Nostr: membership is a Marmot (MLS) group on Nostr
-relays, and data goes device to device over FIPS. Built with GPUI (via
-gpui-kit) in pure Rust: no FFI layer, the protocol crate `noscat-client` is
-embedded directly. The UI targets feature parity with the Android client
-(chat, files, port forwards, joining a mesh, terminals on other computers)
-plus the desktop extras (offering services, hosting terminals for other devices
-with per-device access rules, a tray icon that keeps the device running).
+The Linux desktop app for [Noscat](https://github.com/Letdown2491/noscat),
+which joins your devices into one private, end-to-end encrypted mesh with
+no account and no root. With it you can:
+
+- chat, send files (drag and drop works) and share your clipboard,
+- open other devices' web services in your browser, and forward their
+  other ports,
+- offer this computer's own services to your devices by name,
+- open terminals on your other computers, and host them here, with a rule
+  for each device about what it may do,
+- keep it all running from the tray when the window is closed.
 
 <p align="center">
-  <img src="docs/devices.png" alt="The Devices page: this computer, then the other devices in the mesh, each with Chat, Send a file, Forward a port and Share clipboard">
+  <img src="docs/devices.png" alt="The Devices page: this computer, then the other devices in the mesh, each with Chat, Send a file and Share my clipboard, and Open a terminal where a device offers one">
+</p>
+<p align="center">
+  <img src="docs/chat.png" width="49%" alt="The Chat page: the devices on the left and a conversation with a phone on the right">
+  <img src="docs/services.png" width="49%" alt="The Services page before any are added: this computer's services with Add service, then the mesh's">
 </p>
 
-Status: early development. Version 0.7.1 runs Noscat 0.7.1 (the
-`noscat-client` crate from crates.io); the main branch builds against a
-local Noscat checkout while 0.8.0 is in development. See [AGENTS.md](AGENTS.md) for agent
-guidance.
+Status: early development. Version 0.8.0 runs Noscat 0.8.0.
+
+## Install
+
+Download the latest x86_64 build from the
+[releases](https://github.com/Letdown2491/noscat-desktop/releases):
+`noscat-desktop-...` for Wayland, or `noscat-desktop-x11-...` for Xorg
+(it also needs libxkbcommon-x11). For the Wayland build, in the folder
+you downloaded it to:
+
+```
+mkdir noscat-desktop
+tar -xzf noscat-desktop-v*-x86_64-linux.tar.gz -C noscat-desktop
+cd noscat-desktop
+install -Dm755 noscat-desktop ~/.local/bin/noscat-desktop
+install -Dm644 noscat.svg ~/.local/share/icons/hicolor/scalable/apps/noscat-desktop.svg
+mkdir -p ~/.local/share/applications
+sed "s|^Exec=.*|Exec=$HOME/.local/bin/noscat-desktop|" noscat-desktop.desktop \
+  > ~/.local/share/applications/noscat-desktop.desktop
+```
+
+Noscat is now in your app launcher. For the Xorg build, the archive and
+the program in it are named `noscat-desktop-x11`; use that name in the
+`tar` line and as the first file in the first `install` line. To build it
+yourself, see [Building](#building).
 
 ## Joining a mesh
 
@@ -151,21 +179,6 @@ Ctrl+Shift+V pastes and the mouse wheel scrolls back. Drag to select
 Ctrl+Shift+C copies; as in other Linux terminals, a selection is also the
 primary selection, which a middle click pastes.
 
-## Layout
-
-- `src/state.rs`: the session: owns the running `noscat_client::Client`,
-  the event pump into GPUI, the roster cache, chat history, unread counts,
-  and transfer state. This is the desktop counterpart of the Android app's
-  `ClientHolder`.
-- `src/mesh.rs`: mesh helpers (prepare, join, members, leave, wipe), the Rust-to-Rust
-  counterpart of the upstream `noscat-ffi` crate's `mesh_*` functions.
-- `src/views/`: one module per tab: Devices, Chat, Files, Services (this
-  computer's services, the mesh's, port forwards), Settings, and the mesh join flow; plus
-  the terminal window (`terminal.rs`).
-- `src/state/control.rs`: terminals, access rules and access asks.
-- `scripts/run.sh`: runs the built app in the dev container, for hosts
-  missing a runtime library (see Running).
-
 ## Data locations
 
 Everything lives under the XDG data dir (`~/.local/share/noscat-desktop` on
@@ -185,8 +198,9 @@ Linux):
   for devices on other networks, like `noscat up --reachable`. It binds UDP
   41641, which the router must forward to it; one reachable device per
   mesh is enough.
-- `device/identity.nsec`, `device/mesh-state.json` and
-  `device/mesh-history.json` are encrypted with a
+- `device/identity.nsec`, `device/mesh-state.json`,
+  `device/mesh-history.json`, `device/access.json`,
+  `device/services.json` and `device/url-names.json` are encrypted with a
   key kept in the desktop keyring (GNOME Keyring, KWallet, KeePassXC);
   without a keyring they stay plain, and Settings says which.
 - `device/access.json`: Settings > Access, the rules for what each device
@@ -205,6 +219,11 @@ Linux):
   when Downloads is unavailable).
 
 ## Building
+
+Built with GPUI (through gpui-kit) in pure Rust. It embeds the
+`noscat-client` crate directly (from crates.io, with Noscat's patched
+`nvpn-fips-core` from its `v0.8.0` tag), so there is no protocol code
+here. [AGENTS.md](AGENTS.md) describes the code in detail.
 
 Plain cargo works wherever a Rust toolchain exists (on glibc Linux with the
 libdbus and libclang development packages installed, which Noscat's FIPS
@@ -225,9 +244,10 @@ podman run --rm -v noscat-desktop-cargo-home:/usr/local/cargo:z -v "$PWD:/work:Z
 
 Build the binary the same way with `sh -c "cargo build --release"`.
 
-To try unreleased Noscat changes, add a temporary `[patch.crates-io]` to
-`Cargo.toml` pointing `noscat-client` and `noscat-core` at a Noscat checkout
-beside this one (`../noscat/crates/...`), and mount it in the container:
+To try unreleased Noscat changes, in `Cargo.toml`'s `[patch.crates-io]`
+temporarily point `noscat-client` and `noscat-core` at a Noscat checkout
+beside this one (`../noscat/crates/...`) and `nvpn-fips-core` at its
+`third_party/nvpn-fips-core`, and mount it in the container:
 
 ```
 podman run --rm -v noscat-desktop-cargo-home:/usr/local/cargo:z -v "$PWD:/work:Z" \
@@ -248,7 +268,7 @@ libxkbcommon-x11 at run time (a Wayland-only machine without it cannot start
 that build). Releases ship both: `noscat-desktop` (Wayland) and
 `noscat-desktop-x11`.
 
-To install it for your user, with an entry in the app launcher:
+To install your own build, with an entry in the app launcher:
 
 ```
 install -Dm755 target/release/noscat-desktop ~/.local/bin/noscat-desktop
@@ -266,6 +286,21 @@ dev image instead (`scripts/run.sh debug` for a debug build). It passes in the
 Wayland socket, session bus, GPU and fonts, uses host networking, and keeps app
 data in `~/.local/share/noscat-desktop` and received files in
 `~/Downloads/noscat` as a native install would. Ctrl+C quits.
+
+## Layout
+
+- `src/state.rs`: the session: owns the running `noscat_client::Client`,
+  the event pump into GPUI, the roster cache, chat history, unread counts,
+  and transfer state. This is the desktop counterpart of the Android app's
+  `ClientHolder`.
+- `src/mesh.rs`: mesh helpers (prepare, join, members, leave, wipe), the Rust-to-Rust
+  counterpart of the upstream `noscat-ffi` crate's `mesh_*` functions.
+- `src/views/`: one module per tab: Devices, Chat, Files, Services (this
+  computer's services, the mesh's, port forwards), Settings, and the mesh join flow; plus
+  the terminal window (`terminal.rs`).
+- `src/state/control.rs`: terminals, access rules and access asks.
+- `scripts/run.sh`: runs the built app in the dev container, for hosts
+  missing a runtime library (see Running).
 
 ## License
 
