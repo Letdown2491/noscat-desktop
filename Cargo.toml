@@ -100,13 +100,8 @@ secret-service = { version = "5", default-features = false, features = ["rt-toki
 lto = "thin"
 codegen-units = 1
 
-# Temporary, during 0.8.0's development: build against the local noscat
-# checkout beside this one (/noscat in the container). At release the two
-# noscat lines go, and nvpn-fips-core moves to the noscat tag:
-# `nvpn-fips-core = { git = "https://github.com/Letdown2491/noscat", tag = "v0.8.0" }`
-# (noscat's patched FIPS, third_party/README.md there; it stays until a
-# FIPS release has the fixes).
+# noscat's patched FIPS, from the noscat tag this release is built with
+# (third_party/README.md there): the published noscat crates name the
+# crates.io one. It stays until a FIPS release has the fixes.
 [patch.crates-io]
-noscat-client = { path = "../noscat/crates/noscat-client" }
-noscat-core = { path = "../noscat/crates/noscat-core" }
-nvpn-fips-core = { path = "../noscat/third_party/nvpn-fips-core" }
+nvpn-fips-core = { git = "https://github.com/Letdown2491/noscat", tag = "v0.8.0" }
