@@ -42,7 +42,7 @@ noscat-client = "0.8.0"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
 # Only to tell a sealed device file from a plain one (keystore.rs).
 noscat-core = "0.8.0"
-nostr = { version = "0.45", default-features = false, features = ["std"] }
+nostr = { version = "0.45.8", default-features = false, features = ["std"] }
 
 # The zbus backend of the tray (ksni) and the file picker (rfd).
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
