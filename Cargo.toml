@@ -1,6 +1,6 @@
 [package]
 name = "noscat-desktop"
-version = "0.8.1"
+version = "0.9.0"
 edition = "2024"
 license = "MIT"
 authors = ["noscat contributors"]
@@ -37,11 +37,11 @@ rust-embed = { version = "8.7", features = ["debug-embed"] }
 # The protocol. The desktop app is pure Rust, so there is no FFI layer: we
 # embed noscat-client directly and replicate the small glue the FFI crate
 # provides for Kotlin (the mesh helpers).
-noscat-client = "0.8.1"
+noscat-client = "0.9.0"
 # Logs to stderr, only when RUST_LOG is set (diagnosing; silent otherwise).
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
 # Only to tell a sealed device file from a plain one (keystore.rs).
-noscat-core = "0.8.1"
+noscat-core = "0.9.0"
 nostr = { version = "0.45.8", default-features = false, features = ["std"] }
 
 # The zbus backend of the tray (ksni) and the file picker (rfd).
@@ -104,13 +104,8 @@ wl-clipboard-rs = "0.9"
 lto = "thin"
 codegen-units = 1
 
-# Temporary, until noscat 0.9.0 is on crates.io: build against the local
-# noscat checkout beside this one (/noscat in the container). At release the
-# two noscat lines go, and nvpn-fips-core moves to the noscat tag:
-# `nvpn-fips-core = { git = "https://github.com/Letdown2491/noscat", tag = "v0.9.0" }`
-# (noscat's patched FIPS, third_party/README.md there; it stays until a
-# FIPS release has the fixes).
+# noscat's patched FIPS, from the noscat tag this release is built with
+# (third_party/README.md there): the published noscat crates name the
+# crates.io one. It stays until a FIPS release has the fixes.
 [patch.crates-io]
-noscat-client = { path = "../noscat/crates/noscat-client" }
-noscat-core = { path = "../noscat/crates/noscat-core" }
-nvpn-fips-core = { path = "../noscat/third_party/nvpn-fips-core" }
+nvpn-fips-core = { git = "https://github.com/Letdown2491/noscat", tag = "v0.9.0" }

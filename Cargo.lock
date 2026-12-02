@@ -5777,7 +5777,9 @@ dependencies = [
 
 [[package]]
 name = "noscat-client"
-version = "0.8.1"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01f49e7ef06ee9a98e30f7fae543a218ad69b4ba861ddd0a0e6d78fb2b9a909f"
 dependencies = [
  "noscat-core",
  "nostr 0.45.8",
@@ -5792,7 +5794,9 @@ dependencies = [
 
 [[package]]
 name = "noscat-core"
-version = "0.8.1"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7d17b1a6357a91f5aaaa9267d388321ebedeb4baa8a8a51bcf200dcb9bebfeaf"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305 0.11.0",
@@ -5826,7 +5830,7 @@ dependencies = [
 
 [[package]]
 name = "noscat-desktop"
-version = "0.8.1"
+version = "0.9.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -6171,6 +6175,7 @@ dependencies = [
 [[package]]
 name = "nvpn-fips-core"
 version = "0.4.124"
+source = "git+https://github.com/Letdown2491/noscat?tag=v0.9.0#70a392f4ec9db46c30b5e5f7e4070cc0c729b155"
 dependencies = [
  "async-wsocket 0.13.2",
  "base64 0.22.1",
