@@ -537,39 +537,18 @@ struct Unsaved {
 }
 
 impl Session {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let settings = Settings::load();
-        let mut locked = Unsaved::default();
-        let roster: Vec<DeviceEntry> = store::load(&paths::roster_file()).unwrap_or_else(|_| {
-            locked.roster = true;
-            Vec::new()
-        });
-        let conversations = load_chats().unwrap_or_else(|_| {
-            locked.chats = true;
-            BTreeMap::new()
-        });
-        let transfers = load_transfers().unwrap_or_else(|_| {
-            locked.transfers = true;
-            Vec::new()
-        });
-        // The mesh state is there once the device joined (or got ready to):
-        // a start then does no harm, and the cache may be lost.
-        let has_state = paths::mesh_dir().join("mesh-state.json").exists();
-        // The one identity: the mesh dir's identity.nsec. The join screen
-        // shows its npub, the key package publishes under it, and the
-        // client runs on it, so an invite for the shown npub always
-        // reaches the running device.
-        let (my_npub, mut last_error) = match crate::mesh::device_npub(&paths::mesh_dir()) {
-            Ok(npub) => (Some(npub), None),
-            Err(e) => (None, Some(format!("identity: {e}"))),
-        };
-        if last_error.is_none() && (locked.chats || locked.transfers || locked.roster) {
-            last_error = Some(
-                "Saved chats and history are encrypted and the keyring could not open them. They are kept as they are; unlock the keyring and restart Noscat to see them."
-                    .into(),
-            );
-        }
-        let mut session = Self {
+    /// A session from what was saved, with nothing running: no client,
+    /// timers or saver (those are [`Session::new`]'s).
+    fn from_saved(
+        settings: Settings,
+        my_npub: Option<String>,
+        last_error: Option<String>,
+        roster: Vec<DeviceEntry>,
+        conversations: BTreeMap<String, Vec<ChatMessage>>,
+        transfers: Vec<Transfer>,
+        locked: Unsaved,
+    ) -> Self {
+        Self {
             client: None,
             mode: RunMode::Stopped,
             tab: Tab::Devices,
@@ -607,7 +586,42 @@ impl Session {
             save_seq: 0,
             save_epoch: 0,
             join_notified: None,
+        }
+    }
+
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let settings = Settings::load();
+        let mut locked = Unsaved::default();
+        let roster: Vec<DeviceEntry> = store::load(&paths::roster_file()).unwrap_or_else(|_| {
+            locked.roster = true;
+            Vec::new()
+        });
+        let conversations = load_chats().unwrap_or_else(|_| {
+            locked.chats = true;
+            BTreeMap::new()
+        });
+        let transfers = load_transfers().unwrap_or_else(|_| {
+            locked.transfers = true;
+            Vec::new()
+        });
+        // The mesh state is there once the device joined (or got ready to):
+        // a start then does no harm, and the cache may be lost.
+        let has_state = paths::mesh_dir().join("mesh-state.json").exists();
+        // The one identity: the mesh dir's identity.nsec. The join screen
+        // shows its npub, the key package publishes under it, and the
+        // client runs on it, so an invite for the shown npub always
+        // reaches the running device.
+        let (my_npub, mut last_error) = match crate::mesh::device_npub(&paths::mesh_dir()) {
+            Ok(npub) => (Some(npub), None),
+            Err(e) => (None, Some(format!("identity: {e}"))),
         };
+        if last_error.is_none() && (locked.chats || locked.transfers || locked.roster) {
+            last_error = Some(
+                "Saved chats and history are encrypted and the keyring could not open them. They are kept as they are; unlock the keyring and restart Noscat to see them."
+                    .into(),
+            );
+        }
+        let mut session = Self::from_saved(settings, my_npub, last_error, roster, conversations, transfers, locked);
         // Until the client says (sync_roster): the cached roster, or a
         // locked one (sealed, so there was a mesh to cache). A lost cache
         // is corrected once the auto-connect below has the device running.
@@ -1615,8 +1629,34 @@ impl Session {
         self.unsaved.roster = true;
     }
 
-    /// The one place state mutates from events. Called on the main thread.
+    /// Apply an event and carry out what it asks of the app. Called on the
+    /// main thread.
     fn handle_event(&mut self, ev: Event, cx: &mut Context<Self>) {
+        for effect in self.apply_event(ev) {
+            match effect {
+                Effect::SyncRoster => self.sync_roster(cx),
+                Effect::RefreshServices => self.refresh_services(cx),
+                Effect::RefreshPresence => self.refresh_presence(cx),
+                Effect::Control(ev) => self.control_event(ev, cx),
+                Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Effect::Notify { title, body } => notify(title, body),
+                Effect::RepaintAfter(after) => {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(after).await;
+                        let _ = this.update(cx, |_, cx| cx.notify());
+                    })
+                    .detach();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The one place state mutates from events: a pure function of the
+    /// session and the event (no GPUI, no I/O), so it is unit tested. What
+    /// it needs done beyond the state comes back as [`Effect`]s.
+    fn apply_event(&mut self, ev: Event) -> Vec<Effect> {
+        let mut effects = Vec::new();
         match ev {
             Event::Listening { npub, addr } => {
                 self.my_npub = Some(npub);
@@ -1624,7 +1664,7 @@ impl Session {
                 self.last_error = None;
                 // The listener is the sync trigger: an earlier sync saw
                 // nothing on the relays.
-                self.sync_roster(cx);
+                effects.push(Effect::SyncRoster);
             }
             Event::AccessRequest { .. }
             | Event::AccessResolved { .. }
@@ -1633,13 +1673,12 @@ impl Session {
             | Event::TerminalClosed { .. }
             | Event::TerminalOutput { .. }
             | Event::TerminalExited { .. } => {
-                self.control_event(ev, cx);
-                return;
+                effects.push(Effect::Control(ev));
             }
             Event::TunnelUp { .. } => {}
             Event::TunnelClosed { .. } => {}
-            Event::MeshJoined { .. } | Event::Roster { .. } => self.sync_roster(cx),
-            Event::ServicesChanged => self.refresh_services(cx),
+            Event::MeshJoined { .. } | Event::Roster { .. } => effects.push(Effect::SyncRoster),
+            Event::ServicesChanged => effects.push(Effect::RefreshServices),
             Event::MemberSeen { peer, name } => {
                 // The advert carries the member's current name: a rename
                 // shows everywhere now, not at the next roster sync.
@@ -1651,7 +1690,7 @@ impl Session {
                         }
                     }
                 }
-                self.refresh_presence(cx);
+                effects.push(Effect::RefreshPresence);
             }
             Event::MeshChangeUndone => {
                 self.last_error = Some(
@@ -1688,10 +1727,10 @@ impl Session {
                         if self.join_notified.is_none_or(|t| t.elapsed() >= JOIN_NOTIFY_EVERY) {
                             self.join_notified = Some(now);
                             let who = name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "A device".into());
-                            notify(
-                                format!("{who} wants to join your mesh"),
-                                "Approve or decline on the Devices page.".into(),
-                            );
+                            effects.push(Effect::Notify {
+                                title: format!("{who} wants to join your mesh"),
+                                body: "Approve or decline on the Devices page.".into(),
+                            });
                         }
                         self.join_requests.push(JoinRequest { npub: peer, name, approving: false, asked: now });
                     }
@@ -1710,7 +1749,7 @@ impl Session {
                 let on_screen = self.tab == Tab::Chat && self.active_chat.as_deref() == Some(peer.as_str());
                 if !(on_screen && self.window_active) {
                     let text = self.conversations[&peer].last().map(|m| m.text.clone()).unwrap_or_default();
-                    notify(self.peer_name(&peer), text);
+                    effects.push(Effect::Notify { title: self.peer_name(&peer), body: text });
                 }
                 if !on_screen {
                     *self.unread.entry(peer).or_default() += 1;
@@ -1786,17 +1825,11 @@ impl Session {
                 }
                 // Take the row's "Sent" down when its moment is over.
                 if !received {
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(SENT_SHOWN_MS + 100))
-                            .await;
-                        let _ = this.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
+                    effects.push(Effect::RepaintAfter(std::time::Duration::from_millis(SENT_SHOWN_MS + 100)));
                 }
                 if received && !self.window_active {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    notify(format!("Received {name}"), format!("from {}", self.peer_name(&peer)));
+                    effects.push(Effect::Notify { title: format!("Received {name}"), body: format!("from {}", self.peer_name(&peer)) });
                 }
                 self.persist_transfers();
             }
@@ -1842,7 +1875,7 @@ impl Session {
             }
             Event::Clipboard { peer, text } => {
                 // The peer shared their clipboard: put it on ours.
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                effects.push(Effect::Clipboard(text));
                 self.conversations.entry(peer).or_default();
             }
             Event::ForwardStopped { id, error } => {
@@ -1878,8 +1911,24 @@ impl Session {
                 }
             }
         }
-        cx.notify();
+        effects
     }
+}
+
+/// What applying an event asks of the app beyond its state.
+#[derive(Debug)]
+enum Effect {
+    SyncRoster,
+    RefreshServices,
+    RefreshPresence,
+    /// A terminal or access event, for [`Session::control_event`].
+    Control(Event),
+    /// Put a member's shared clipboard on this computer's.
+    Clipboard(String),
+    /// A desktop notification.
+    Notify { title: String, body: String },
+    /// Draw again after this long (a "Sent" label's moment is over).
+    RepaintAfter(std::time::Duration),
 }
 
 /// A short message the shell shows as a toast (bottom right).
@@ -1994,6 +2043,147 @@ fn mesh_address(ip: &std::net::IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn session() -> Session {
+        Session::from_saved(Settings::default(), Some(me()), None, Vec::new(), BTreeMap::new(), Vec::new(), Unsaved::default())
+    }
+
+    fn me() -> String {
+        format!("npub1{}", "m".repeat(58))
+    }
+
+    fn peer() -> String {
+        format!("npub1{}", "p".repeat(58))
+    }
+
+    fn started(id: u64, incoming: bool) -> Event {
+        Event::TransferStarted {
+            id,
+            peer: peer(),
+            name: format!("f{id}"),
+            size: 10,
+            incoming,
+            path: (!incoming).then(|| PathBuf::from(format!("/tmp/f{id}"))),
+        }
+    }
+
+    /// Ids restart with each client: an event goes to the live transfer
+    /// with that id, never to a finished one from an earlier run.
+    #[test]
+    fn transfer_events_find_the_live_transfer() {
+        let mut s = session();
+        s.apply_event(started(1, false));
+        s.apply_event(Event::TransferDone { id: 1, peer: peer(), path: "/tmp/f1".into() });
+        // A new client run: its transfers are numbered from 1 again.
+        for t in &mut s.transfers {
+            t.live = false;
+        }
+        s.apply_event(started(1, true));
+        assert_eq!(s.transfers.len(), 2);
+        s.apply_event(Event::TransferProgress { id: 1, peer: peer(), path: "/tmp/x".into(), sent: 4, total: 10 });
+        assert_eq!((s.transfers[0].sent, s.transfers[0].state), (10, TransferState::Done), "the old one is left alone");
+        assert_eq!(s.transfers[1].sent, 4);
+        // A received file notifies (the window is not active) and takes its
+        // final name; a sent one asks for a repaint when "Sent" ends.
+        s.window_active = false;
+        let fx = s.apply_event(Event::TransferDone { id: 1, peer: peer(), path: "/tmp/in/f1".into() });
+        assert!(matches!(&fx[..], [Effect::Notify { title, .. }] if title == "Received f1"), "{fx:?}");
+        assert_eq!(s.transfers[1].path.as_deref(), Some(std::path::Path::new("/tmp/in/f1")));
+        s.apply_event(started(2, false));
+        let fx = s.apply_event(Event::TransferDone { id: 2, peer: peer(), path: "/tmp/f2".into() });
+        assert!(matches!(&fx[..], [Effect::RepaintAfter(_)]), "{fx:?}");
+        // An event for no live transfer changes nothing.
+        s.apply_event(Event::TransferFailed { id: 9, peer: peer(), path: None, error: "x".into() });
+        assert!(s.transfers.iter().all(|t| t.state == TransferState::Done));
+    }
+
+    /// A failed send toasts with Try again; a failed receive goes to the
+    /// error strip.
+    #[test]
+    fn failed_transfers_toast_or_show_an_error() {
+        let mut s = session();
+        s.apply_event(started(1, false));
+        s.apply_event(Event::TransferFailed { id: 1, peer: peer(), path: None, error: "timed out".into() });
+        assert!(matches!(&s.toasts[..], [Toast::SendFailed { name, .. }] if name == "f1"));
+        assert!(s.last_error.is_none());
+        s.apply_event(started(2, true));
+        s.apply_event(Event::TransferFailed { id: 2, peer: peer(), path: None, error: "timed out".into() });
+        assert_eq!(s.toasts.len(), 1);
+        assert!(s.last_error.as_deref().is_some_and(|e| e.starts_with("file transfer failed")), "{:?}", s.last_error);
+    }
+
+    fn outbound(s: &mut Session, text: &str, state: MessageState) {
+        s.conversations.entry(peer()).or_default().push(ChatMessage { outbound: true, text: text.into(), state, at_ms: 0 });
+    }
+
+    /// An ack marks the newest outbound message still pending; a failure
+    /// marks it failed and says why, by name, without the npub.
+    #[test]
+    fn chat_acks_mark_the_newest_pending_message() {
+        let mut s = session();
+        outbound(&mut s, "one", MessageState::Delivered);
+        outbound(&mut s, "two", MessageState::Sending);
+        outbound(&mut s, "three", MessageState::Sending);
+        s.apply_event(Event::ChatDelivered { peer: peer() });
+        let states = |s: &Session| s.conversations[&peer()].iter().map(|m| m.state).collect::<Vec<_>>();
+        assert_eq!(states(&s), [MessageState::Delivered, MessageState::Sending, MessageState::Delivered]);
+        s.apply_event(Event::ChatFailed { peer: peer(), error: format!("no route to {}", peer()) });
+        assert_eq!(states(&s), [MessageState::Delivered, MessageState::Failed, MessageState::Delivered]);
+        let e = s.last_error.clone().unwrap();
+        assert!(e.starts_with("could not chat with") && !e.contains("npub1"), "{e}");
+        // An ack from someone with no conversation creates none.
+        s.apply_event(Event::ChatDelivered { peer: me() });
+        assert!(!s.conversations.contains_key(&me()));
+    }
+
+    /// An incoming message counts as unread and notifies unless its
+    /// conversation is on screen in the active window.
+    #[test]
+    fn incoming_chat_is_unread_unless_on_screen() {
+        let mut s = session();
+        let fx = s.apply_event(Event::ChatMessage { peer: peer(), text: "hi".into() });
+        assert!(matches!(&fx[..], [Effect::Notify { body, .. }] if body == "hi"));
+        assert_eq!(s.unread[&peer()], 1);
+        s.tab = Tab::Chat;
+        s.active_chat = Some(peer());
+        let fx = s.apply_event(Event::ChatMessage { peer: peer(), text: "again".into() });
+        assert!(fx.is_empty(), "{fx:?}");
+        assert_eq!(s.unread[&peer()], 1);
+        assert_eq!(s.conversations[&peer()].len(), 2);
+    }
+
+    /// A part of the device stopping says so; while stopped, Connect is
+    /// offered beside it.
+    #[test]
+    fn stopped_shows_what_stopped() {
+        let mut s = session();
+        s.mode = RunMode::Node;
+        s.apply_event(Event::Stopped { what: "services proxy", error: Some("address in use".into()) });
+        assert_eq!(s.last_error.as_deref(), Some("the services proxy stopped unexpectedly: address in use"));
+        assert!(s.error_action.is_none());
+        s.mode = RunMode::Stopped;
+        s.apply_event(Event::Stopped { what: "stdio", error: None });
+        assert_eq!(s.last_error.as_deref(), Some("stdio stopped unexpectedly"));
+        assert!(matches!(s.error_action, Some((ErrorAction::Connect, _))));
+    }
+
+    /// Join requests: members and repeat askers add nothing, and the
+    /// list is bounded.
+    #[test]
+    fn join_requests_are_bounded_and_deduplicated() {
+        let mut s = session();
+        let n = |i: usize| format!("npub1{i:058}");
+        let fx = s.apply_event(Event::JoinRequest { peer: n(0), name: Some("phone".into()) });
+        assert!(matches!(&fx[..], [Effect::Notify { title, .. }] if title == "phone wants to join your mesh"));
+        let fx = s.apply_event(Event::JoinRequest { peer: n(0), name: Some("phone 2".into()) });
+        assert!(fx.is_empty());
+        assert_eq!((s.join_requests.len(), s.join_requests[0].name.as_deref()), (1, Some("phone 2")));
+        for i in 1..JOIN_REQUESTS_MAX + 5 {
+            s.apply_event(Event::JoinRequest { peer: n(i), name: None });
+        }
+        assert_eq!(s.join_requests.len(), JOIN_REQUESTS_MAX);
+        assert_eq!(s.join_requests.last().unwrap().npub, n(JOIN_REQUESTS_MAX + 4), "the newest stays");
+    }
 
     #[test]
     fn trim_front_keeps_the_newest() {
