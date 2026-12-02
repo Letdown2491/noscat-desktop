@@ -187,6 +187,7 @@ closes.
   networking, and the real data dir and Downloads. The default (Wayland
   only, no `x11` feature) build also runs directly on this host; the `x11`
   feature needs libxkbcommon-x11, which the host lacks.
+- `src/clipboard.rs`: puts a member's shared clipboard on this computer's. On Wayland it uses the data-control protocol (`wl-clipboard-rs`, as `wl-copy` does), since the compositor ignores the toolkit's clipboard from an unfocused window or one in the tray; without that protocol (GNOME, X11, other platforms) it uses GPUI's clipboard.
 - `src/tray.rs`: StatusNotifier tray (Linux first): show/hide window, quit.
   The node keeps running when the window closes, like Android's foreground
   service. `tray::set_hosting` turns the icon amber while a member has a
