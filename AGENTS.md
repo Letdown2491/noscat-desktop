@@ -118,7 +118,8 @@ closes.
   or pinks). Views use these, never `rgb(...)` literals.
 - `src/ui.rs`: the shared type scale and pieces: `page_title` (18
   semibold), `section_label` (12 semibold muted, upper case), `name`
-  (medium), `empty_state` (icon, title, hint, optional action), and
+  (medium), `empty_state` (icon, title, hint, optional action), `card`,
+  `card_frame` and `row` (the cards of Settings, Services and Join), and
   `logo` (`assets/noscat-round.svg`: the mark on a circle, as both apps
   show it; `assets/noscat.svg`, the rounded square, is the launcher icon).
 - `src/state.rs`: the `Session` entity: client lifetime, event pump, roster
@@ -129,7 +130,7 @@ closes.
   and waits seconds), and everything tied to that client ends with it. A
   `generation` counter drops what an older client still sends (events,
   results of calls on it): each client numbers transfers, forwards and
-  terminal sessions from 1. Files are written by a saver every second,
+  terminal sessions from 1. `on_client` runs a client call off the main thread and applies its result only for the same client. Events change state in `apply_event`, a pure function that returns the `Effect`s `handle_event` then carries out (sync, notify, clipboard), so its rules are unit tested. Files are written by a saver every second,
   off the UI thread (`state/store.rs`: sealed with the storage key,
   atomic, owner-only; a file that does not load is kept as `.bad`; a
   sealed one the keyring cannot open is `Locked`, left alone and never
@@ -156,7 +157,7 @@ closes.
   one, Open a terminal, always visible and on right-click; alone in the mesh, an empty state with
   Invite a device. `open_pairing_dialog` is the shared Invite dialog),
   `chat` (day dividers, messages from one sender within 5 minutes
-  grouped, a hover delete icon beside each bubble), `files` (file-type
+  grouped, a hover delete icon beside each bubble; a GPUI `list`, so only the messages on screen are laid out, and a change splices in only the items whose fingerprint changed), `files` (file-type
   icons; clicking an inbox file opens it; Show in folder over the
   freedesktop FileManager1 interface and Delete as icon buttons; transfer
   state as an icon plus a word; speed and time left on active transfers),

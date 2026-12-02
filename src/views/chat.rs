@@ -9,9 +9,10 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, px, AnyElement, AppContext as _, Context, Entity, ExternalPaths, FontWeight,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, list, px, AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FollowMode,
+    FontWeight, InteractiveElement as _, IntoElement, ListAlignment, ListState,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window,
 };
 use gpui_kit_assets::IconName;
 
@@ -40,12 +41,180 @@ fn day_label(day: jiff::civil::Date) -> String {
 pub struct ChatView {
     session: Entity<Session>,
     input: Entity<InputState>,
-    /// The open conversation's scroll position.
-    scroll: ScrollHandle,
-    /// The conversation and message count last rendered: a change means a
-    /// new conversation (scroll to the end) or a new message (follow it,
-    /// unless the user scrolled up to read).
-    rendered: Option<(String, usize)>,
+    /// The open conversation's messages, laid out only where they show:
+    /// a long history costs what fits on screen. It follows the end while
+    /// the user is there, and stays put when they scrolled up to read.
+    list: ListState,
+    /// The conversation last rendered and each item's fingerprint, so the
+    /// list re-measures only the items that changed.
+    rendered: Option<(String, Vec<u64>)>,
+}
+
+/// One message as the list shows it, with what goes before it.
+#[derive(Debug, Clone, Hash)]
+struct Item {
+    /// Its index in the conversation (delete and retry use it).
+    index: usize,
+    text: String,
+    outbound: bool,
+    failed: bool,
+    /// Time and delivery ("12:30 · delivered").
+    meta: String,
+    /// A day divider above it, for the first message of a day.
+    day: Option<String>,
+    /// Close to the one before from the same sender: less space above.
+    grouped: bool,
+}
+
+impl Item {
+    fn print(&self) -> u64 {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.hash(&mut h);
+        h.finish()
+    }
+}
+
+/// The list items for a conversation: day dividers, groups of messages
+/// from one sender within a few minutes, and "delivered" on the newest
+/// delivered message only (older ones are implied, as in every messenger).
+fn items(messages: &[crate::state::ChatMessage]) -> Vec<Item> {
+    let last_delivered = messages.iter().rposition(|m| m.outbound && m.state == MessageState::Delivered);
+    let mut prev: Option<(bool, u64, jiff::civil::Date)> = None;
+    let mut out = Vec::with_capacity(messages.len());
+    for (index, m) in messages.iter().enumerate() {
+        let day = crate::timefmt::local_date(m.at_ms);
+        let new_day = prev.is_none_or(|(_, _, d)| Some(d) != day);
+        let grouped = !new_day
+            && prev.is_some_and(|(outbound, at, _)| outbound == m.outbound && m.at_ms.saturating_sub(at) < GROUP_WINDOW_MS);
+        prev = day.map(|d| (m.outbound, m.at_ms, d));
+        let time = crate::timefmt::clock(m.at_ms);
+        let meta = match m.state {
+            MessageState::Sending => format!("{time} · sending"),
+            MessageState::Delivered if Some(index) == last_delivered => format!("{time} · delivered"),
+            MessageState::Failed if m.outbound => format!("{time} · not delivered"),
+            _ => time,
+        };
+        out.push(Item {
+            index,
+            text: m.text.clone(),
+            outbound: m.outbound,
+            failed: m.outbound && m.state == MessageState::Failed,
+            meta,
+            day: if new_day { day.map(day_label) } else { None },
+            grouped,
+        });
+    }
+    out
+}
+
+/// What changed between two renders, as a splice: the range of old items
+/// replaced and how many new ones take their place. `None`: nothing.
+fn splice_of(old: &[u64], new: &[u64]) -> Option<(std::ops::Range<usize>, usize)> {
+    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    if head == old.len() && head == new.len() {
+        return None;
+    }
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    Some((head..old.len() - tail, new.len() - head - tail))
+}
+
+/// One message: its day divider, the bubble (with Delete beside it on
+/// hover) and, when it failed, Try again and Delete under it.
+fn message_item(item: &Item, last: bool, peer: &str, session: &Entity<Session>, cx: &mut App) -> AnyElement {
+    let theme = cx.theme().clone();
+    let index = item.index;
+    let (bg, fg) = if item.outbound {
+        (palette::blue(), palette::on_color())
+    } else {
+        (theme.secondary, theme.secondary_foreground)
+    };
+    let meta_color = if item.failed { palette::danger_on_blue() } else { fg.opacity(0.7) };
+    let bubble = div()
+        .max_w_3_4()
+        .px_3()
+        .py_2()
+        .rounded(px(12.))
+        .bg(bg)
+        .text_color(fg)
+        .when(item.failed, |b| b.border_1().border_color(palette::danger()))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(Label::new(item.text.clone()).text_color(fg))
+                .child(Label::new(item.meta.clone()).text_xs().text_color(meta_color)),
+        );
+    let delete_here = {
+        let (peer, session) = (peer.to_string(), session.clone());
+        move |cx: &mut App| session.update(cx, |s, cx| s.delete_chat(&peer, index, cx))
+    };
+    // Delete: a small icon beside the bubble on hover, so it takes no
+    // space until wanted.
+    let group = SharedString::from(format!("message-{index}"));
+    let delete = div().invisible().group_hover(group.clone(), |s| s.visible()).flex_shrink_0().child(
+        Button::new(SharedString::from(format!("delete-{index}")))
+            .icon(IconName::Trash)
+            .ghost()
+            .xsmall()
+            .tooltip("Delete from this computer")
+            .on_click({
+                let delete_here = delete_here.clone();
+                move |_, _, cx| delete_here(cx)
+            }),
+    );
+    let line = div().flex().flex_row().items_center().gap_1().px_4().group(group);
+    let line = if item.outbound {
+        line.child(div().flex_1()).child(delete).child(bubble)
+    } else {
+        line.child(bubble).child(delete).child(div().flex_1())
+    };
+    let divider = item.day.clone().map(|day| {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .px_4()
+            .pt_4()
+            .pb_1()
+            .child(div().flex_1().h(px(1.)).bg(theme.border))
+            .child(Label::new(day).text_xs().font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground))
+            .child(div().flex_1().h(px(1.)).bg(theme.border))
+    });
+    // A failed message keeps its way out in view: Try again, Delete.
+    let way_out = item.failed.then(|| {
+        let link = |id: String, label: &'static str| {
+            div()
+                .id(SharedString::from(id))
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .cursor_pointer()
+                .hover(|s| s.text_color(theme.foreground))
+                .child(label)
+        };
+        let retry = {
+            let (peer, session) = (peer.to_string(), session.clone());
+            move |_: &_, _: &mut Window, cx: &mut App| session.update(cx, |s, cx| s.retry_chat(&peer, index, cx))
+        };
+        div()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .gap_3()
+            .px_4()
+            .pt_1()
+            .child(link(format!("retry-{index}"), "Try again").on_click(retry))
+            .child(link(format!("delete-failed-{index}"), "Delete").on_click(move |_, _, cx| delete_here(cx)))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .children(divider)
+        .child(div().mt(px(if item.grouped { 2. } else { 10. })).child(line))
+        .children(way_out)
+        .when(last, |d| d.pb_4())
+        .into_any_element()
 }
 
 impl ChatView {
@@ -65,7 +234,7 @@ impl ChatView {
         Self {
             session,
             input,
-            scroll: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(600.)),
             rendered: None,
         }
     }
@@ -265,171 +434,44 @@ impl ChatView {
             .unwrap_or((Presence::Offline, String::new()));
         let send_status = crate::views::send_status::send_status(session, peer, theme.muted_foreground);
 
-        // Follow the conversation: a newly opened one starts at its end, and
-        // a new message scrolls into view when the user was already at the
-        // bottom or sent it.
-        let count = messages.len();
-        match &self.rendered {
-            Some((p, n)) if p == peer && *n == count => {}
-            Some((p, _)) if p == peer => {
-                let max = self.scroll.max_offset().y;
-                let at_bottom = max + self.scroll.offset().y < px(64.);
-                let mine = messages.last().is_some_and(|m| m.outbound);
-                if at_bottom || mine {
-                    self.scroll.scroll_to_bottom();
+        // A newly opened conversation starts at its end; a change splices
+        // in only the items it touched. Sending scrolls to the end even
+        // when the user had scrolled up.
+        let items = items(&messages);
+        let prints: Vec<u64> = items.iter().map(Item::print).collect();
+        match self.rendered.take() {
+            Some((p, old)) if p == peer => {
+                if let Some((range, count)) = splice_of(&old, &prints) {
+                    self.list.splice(range, count);
+                    if prints.len() > old.len() && items.last().is_some_and(|i| i.outbound) {
+                        self.list.scroll_to_end();
+                    }
                 }
             }
-            _ => self.scroll.scroll_to_bottom(),
-        }
-        self.rendered = Some((peer.to_string(), count));
-
-        // "delivered" on the newest delivered message only; older ones
-        // are implied, as in every messenger.
-        let last_delivered = messages
-            .iter()
-            .rposition(|m| m.outbound && m.state == MessageState::Delivered);
-
-        let mut bubbles = div()
-            .id("bubbles")
-            .track_scroll(&self.scroll)
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .pb_4()
-            .overflow_y_scroll();
-
-        if messages.is_empty() {
-            bubbles = bubbles.child(
-                div().flex_1().flex().items_center().justify_center().child(
-                    Label::new(format!("Say hi to {name}, or drop a file here to send it."))
-                        .text_sm()
-                        .text_color(theme.muted_foreground),
-                ),
-            );
-        }
-
-        // Messages from one sender within a few minutes form a group: tight
-        // inside it, room between groups, and a divider for each new day.
-        let mut prev: Option<(bool, u64, jiff::civil::Date)> = None;
-        for (index, m) in messages.into_iter().enumerate() {
-            let day = crate::timefmt::local_date(m.at_ms);
-            let new_day = prev.is_none_or(|(_, _, d)| Some(d) != day.map(|d| d));
-            if new_day {
-                if let Some(day) = day {
-                    bubbles = bubbles.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_3()
-                            .px_4()
-                            .pt_4()
-                            .pb_1()
-                            .child(div().flex_1().h(px(1.)).bg(theme.border))
-                            .child(
-                                Label::new(day_label(day))
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.muted_foreground),
-                            )
-                            .child(div().flex_1().h(px(1.)).bg(theme.border)),
-                    );
-                }
-            }
-            let grouped = !new_day
-                && prev.is_some_and(|(outbound, at, _)| {
-                    outbound == m.outbound && m.at_ms.saturating_sub(at) < GROUP_WINDOW_MS
-                });
-            prev = day.map(|d| (m.outbound, m.at_ms, d));
-
-            let time = crate::timefmt::clock(m.at_ms);
-            let meta = match m.state {
-                MessageState::Sending => format!("{time} · sending"),
-                MessageState::Delivered if Some(index) == last_delivered => format!("{time} · delivered"),
-                MessageState::Failed if m.outbound => format!("{time} · not delivered"),
-                _ => time,
-            };
-            let failed = m.outbound && m.state == MessageState::Failed;
-            let (bg, fg) = if m.outbound {
-                (palette::blue(), palette::on_color())
-            } else {
-                (theme.secondary, theme.secondary_foreground)
-            };
-            let meta_color = if failed { palette::danger_on_blue() } else { fg.opacity(0.7) };
-
-            let bubble = div()
-                .max_w_3_4()
-                .px_3()
-                .py_2()
-                .rounded(px(12.))
-                .bg(bg)
-                .text_color(fg)
-                .when(failed, |b| b.border_1().border_color(palette::danger()))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(Label::new(m.text).text_color(fg))
-                        .child(Label::new(meta).text_xs().text_color(meta_color)),
-                );
-
-            // Delete: a small icon beside the bubble on hover, so it takes no
-            // space until wanted.
-            let group = SharedString::from(format!("message-{index}"));
-            let delete = div()
-                .invisible()
-                .group_hover(group.clone(), |s| s.visible())
-                .flex_shrink_0()
-                .child(
-                    Button::new(SharedString::from(format!("delete-{index}")))
-                        .icon(IconName::Trash)
-                        .ghost()
-                        .xsmall()
-                        .tooltip("Delete from this computer")
-                        .on_click(cx.listener({
-                            let peer = peer.to_string();
-                            move |this, _, _, cx| this.session.update(cx, |s, cx| s.delete_chat(&peer, index, cx))
-                        })),
-                );
-            let line = div().flex().flex_row().items_center().gap_1().px_4().group(group);
-            let line = if m.outbound {
-                line.child(div().flex_1()).child(delete).child(bubble)
-            } else {
-                line.child(bubble).child(delete).child(div().flex_1())
-            };
-            bubbles = bubbles.child(div().mt(px(if grouped { 2. } else { 10. })).child(line));
-
-            // A failed message keeps its way out in view: Try again, Delete.
-            if failed {
-                let link = |id: String, label: &'static str| {
-                    div()
-                        .id(SharedString::from(id))
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(theme.foreground))
-                        .child(label)
-                };
-                bubbles = bubbles.child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap_3()
-                        .px_4()
-                        .pt_1()
-                        .child(link(format!("retry-{index}"), "Try again").on_click(cx.listener({
-                            let peer = peer.to_string();
-                            move |this, _, _, cx| this.session.update(cx, |s, cx| s.retry_chat(&peer, index, cx))
-                        })))
-                        .child(link(format!("delete-failed-{index}"), "Delete").on_click(cx.listener({
-                            let peer = peer.to_string();
-                            move |this, _, _, cx| this.session.update(cx, |s, cx| s.delete_chat(&peer, index, cx))
-                        }))),
-                );
+            _ => {
+                self.list.reset(prints.len());
+                self.list.set_follow_mode(FollowMode::Tail);
             }
         }
+        self.rendered = Some((peer.to_string(), prints));
+
+        let bubbles = if messages.is_empty() {
+            div().flex_1().min_h_0().flex().items_center().justify_center().child(
+                Label::new(format!("Say hi to {name}, or drop a file here to send it."))
+                    .text_sm()
+                    .text_color(theme.muted_foreground),
+            )
+        } else {
+            let items = std::rc::Rc::new(items);
+            let (session, peer) = (self.session.clone(), peer.to_string());
+            div().flex_1().min_h_0().child(
+                list(self.list.clone(), move |ix, _, cx| match items.get(ix) {
+                    Some(item) => message_item(item, ix + 1 == items.len(), &peer, &session, cx),
+                    None => div().into_any_element(),
+                })
+                .size_full(),
+            )
+        };
 
         // An offline member cannot take a message now; say so before the
         // user finds out from a failed bubble.
@@ -538,5 +580,48 @@ impl ChatView {
     /// Open the portal file picker in the background and start the transfer.
     fn pick_and_send_file(&mut self, peer: &str, cx: &mut Context<Self>) {
         self.session.update(cx, |s, cx| s.pick_and_send_file(peer, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::ChatMessage;
+
+    #[test]
+    fn splices_cover_only_what_changed() {
+        assert_eq!(splice_of(&[1, 2, 3], &[1, 2, 3]), None);
+        assert_eq!(splice_of(&[1, 2], &[1, 2, 3, 4]), Some((2..2, 2)), "appended");
+        assert_eq!(splice_of(&[1, 2, 3], &[1, 3]), Some((1..2, 0)), "deleted");
+        assert_eq!(splice_of(&[1, 2, 3], &[1, 9, 3]), Some((1..2, 1)), "changed in place");
+        assert_eq!(splice_of(&[], &[1]), Some((0..0, 1)));
+        assert_eq!(splice_of(&[1], &[]), Some((0..1, 0)));
+        // A repeated value cannot make the head and tail overlap.
+        assert_eq!(splice_of(&[1, 1], &[1, 1, 1]), Some((2..2, 1)));
+    }
+
+    fn message(outbound: bool, state: MessageState, at_ms: u64) -> ChatMessage {
+        ChatMessage { outbound, text: "x".into(), state, at_ms }
+    }
+
+    #[test]
+    fn items_group_divide_and_mark_the_newest_delivered() {
+        let t = 1_750_000_000_000;
+        let ms = [
+            message(true, MessageState::Delivered, t),
+            message(true, MessageState::Delivered, t + 60_000),
+            message(false, MessageState::Sent, t + 120_000),
+            message(true, MessageState::Failed, t + 3_600_000),
+        ];
+        let it = items(&ms);
+        assert!(it[0].day.is_some() && it[1..].iter().all(|i| i.day.is_none()), "one divider for the day");
+        assert_eq!(it.iter().map(|i| i.grouped).collect::<Vec<_>>(), [false, true, false, false]);
+        assert!(!it[0].meta.contains("delivered") && it[1].meta.ends_with("· delivered"));
+        assert!(it[3].failed && it[3].meta.ends_with("· not delivered"));
+        // A state change alters only that item's fingerprint.
+        let mut later = ms.clone();
+        later[3].state = MessageState::Sending;
+        let (a, b): (Vec<u64>, Vec<u64>) = (it.iter().map(Item::print).collect(), items(&later).iter().map(Item::print).collect());
+        assert_eq!(splice_of(&a, &b), Some((3..4, 1)));
     }
 }
