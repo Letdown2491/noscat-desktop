@@ -1363,26 +1363,15 @@ impl Session {
     /// Read this computer's services and every member's again (after a
     /// start, on `ServicesChanged`, after an add or remove).
     pub fn refresh_services(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else {
-            return;
-        };
-        let generation = self.generation;
-        cx.spawn(async move |this, cx| {
-            let (own, all, proxy) = cx
-                .background_executor()
-                .spawn(async move { (client.services(), client.mesh_services(), client.proxy_port()) })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if s.generation != generation {
-                    return;
-                }
+        self.on_client(
+            cx,
+            |c| (c.services(), c.mesh_services(), c.proxy_port()),
+            |s, (own, all, proxy), _| {
                 s.services = own;
                 s.mesh_services = all;
                 s.proxy_port = proxy;
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// Offer a local port to members by name. `done` gets the error text
@@ -1414,22 +1403,18 @@ impl Session {
 
     /// Stop offering a service; the toast offers Undo (adding it again).
     pub fn remove_service(&mut self, service: noscat_client::Service, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let name = service.name.clone();
-            let res = cx.background_executor().spawn(async move { client.remove_service(&name) }).await;
-            let _ = this.update(cx, |s, cx| {
+        let name = service.name.clone();
+        self.on_client(
+            cx,
+            move |c| c.remove_service(&name),
+            |s, res, cx| {
                 match res {
                     Ok(_) => s.toasts.push(Toast::ServiceRemoved(service)),
                     Err(e) => s.last_error = Some(format!("could not remove the service: {e}")),
                 }
                 s.refresh_services(cx);
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// Stop a forward: the accept loop ends, live connections finish. The
@@ -1530,22 +1515,10 @@ impl Session {
         // live); with none running there is nothing newer than the cached
         // roster, and starting a device here would race `start_node` for
         // the mesh directory.
-        let Some(client) = self.client.clone() else {
-            return;
-        };
-        let generation = self.generation;
-        cx.spawn(async move |this, cx| {
-            let (members, uri, mesh_name, in_mesh) = cx
-                .background_executor()
-                .spawn(async move {
-                    (crate::mesh::members_of(&client), client.pairing_uri(), client.mesh_name(), client.in_mesh())
-                })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                // A disconnect meanwhile: this client's view is stale.
-                if s.generation != generation {
-                    return;
-                }
+        self.on_client(
+            cx,
+            |c| (crate::mesh::members_of(c), c.pairing_uri(), c.mesh_name(), c.in_mesh()),
+            |s, (members, uri, mesh_name, in_mesh), _| {
                 s.in_mesh = in_mesh;
                 s.apply_members(members);
                 s.pairing_uri = Some(uri);
@@ -1554,10 +1527,8 @@ impl Session {
                     s.settings.mesh_name = mesh_name;
                     let _ = s.settings.store();
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// Pull liveness from the client's own advert watcher (0.4.1): `up`
@@ -1627,6 +1598,30 @@ impl Session {
 
     fn persist_roster(&mut self) {
         self.unsaved.roster = true;
+    }
+
+    /// Run `work` on the running client off the main thread (client calls
+    /// block), then `apply` its result here and redraw, unless the client
+    /// changed meanwhile: a disconnect or a restart makes the result stale,
+    /// and the next client reuses ids. Nothing happens without a client.
+    pub(crate) fn on_client<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&Client) -> T + Send + 'static,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) {
+        let Some(client) = self.client.clone() else { return };
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let out = cx.background_executor().spawn(async move { work(&client) }).await;
+            let _ = this.update(cx, |s, cx| {
+                if s.generation == generation {
+                    apply(s, out, cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Apply an event and carry out what it asks of the app. Called on the

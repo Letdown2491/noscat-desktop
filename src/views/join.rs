@@ -219,16 +219,7 @@ impl JoinView {
 /// A numbered step's card frame.
 fn card(cx: &Context<JoinView>) -> Div {
     let theme = cx.theme();
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .w_full()
-        .p_5()
-        .border_1()
-        .border_color(theme.border)
-        .rounded(px(10.))
-        .bg(theme.secondary)
+    crate::ui::card_frame(theme.border, Some(theme.secondary)).gap_3().w_full().p_5()
 }
 
 fn step_title(n: usize, text: &str, cx: &Context<JoinView>) -> Div {

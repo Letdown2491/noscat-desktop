@@ -108,12 +108,7 @@ impl Session {
     /// Once a client runs: this app answers access asks, so control can
     /// ask instead of refusing; then load the rules.
     pub(super) fn after_start(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().spawn(async move { client.set_access_prompts(true) }).await;
-            let _ = this.update(cx, |s, cx| s.refresh_access(cx));
-        })
-        .detach();
+        self.on_client(cx, |c| c.set_access_prompts(true), |s, (), cx| s.refresh_access(cx));
     }
 
     /// The client stopped: its hosted sessions and asks went with it.
@@ -134,81 +129,70 @@ impl Session {
 
     /// Reload rules, STUN servers, hosted sessions and pending asks.
     pub fn refresh_access(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
         let npubs: Vec<String> = self.roster.iter().map(|d| d.npub.clone()).filter(|n| Some(n) != self.my_npub.as_ref()).collect();
-        let generation = self.generation;
-        cx.spawn(async move |this, cx| {
-            let (defaults, rules, custom, stun) = cx
-                .background_executor()
-                .spawn(async move {
-                    let defaults = client.access_defaults();
-                    let rules: BTreeMap<String, AccessRules> =
-                        npubs.iter().filter_map(|n| client.access_of(n).ok().map(|r| (n.clone(), r))).collect();
-                    let custom: BTreeSet<String> = client.access_devices().into_iter().map(|(n, _)| n).collect();
-                    (defaults, rules, custom, client.mesh_stun())
-                })
-                .await;
-            let _ = this.update(cx, |s, cx| {
-                if s.generation != generation {
-                    return;
-                }
+        self.on_client(
+            cx,
+            move |client| {
+                let defaults = client.access_defaults();
+                let rules: BTreeMap<String, AccessRules> =
+                    npubs.iter().filter_map(|n| client.access_of(n).ok().map(|r| (n.clone(), r))).collect();
+                let custom: BTreeSet<String> = client.access_devices().into_iter().map(|(n, _)| n).collect();
+                (defaults, rules, custom, client.mesh_stun())
+            },
+            |s, (defaults, rules, custom, stun), _| {
                 s.control.defaults = Some(defaults);
                 s.control.rules = rules;
                 s.control.custom = custom;
                 s.control.stun = stun;
-                cx.notify();
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// Set a rule (`None` member: everyone without their own; `None`
     /// rule: back to the default).
     pub fn set_access(&mut self, member: Option<String>, group: AccessGroup, rule: Option<AccessRule>, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
-        cx.spawn(async move |this, cx| {
-            let done = cx.background_executor().spawn(async move { client.set_access(member.as_deref(), group, rule) }).await;
-            let _ = this.update(cx, |s, cx| {
+        self.on_client(
+            cx,
+            move |c| c.set_access(member.as_deref(), group, rule),
+            |s, done, cx| {
                 if let Err(e) = done {
                     s.last_error = Some(format!("Couldn't change access: {e}"));
                 }
                 s.refresh_access(cx);
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// Drop a member's own rules: the defaults apply again.
     pub fn reset_access(&mut self, member: String, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
-        cx.spawn(async move |this, cx| {
-            let done = cx.background_executor().spawn(async move { client.reset_access(&member) }).await;
-            let _ = this.update(cx, |s, cx| {
+        self.on_client(
+            cx,
+            move |c| c.reset_access(&member),
+            |s, done, cx| {
                 if let Err(e) = done {
                     s.last_error = Some(format!("Couldn't reset access: {e}"));
                 }
                 s.refresh_access(cx);
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// Answer an ask.
     pub fn answer_access(&mut self, id: u64, answer: AccessAnswer, cx: &mut Context<Self>) {
         self.control.asks.retain(|a| a.id != id);
         cx.notify();
-        let Some(client) = self.client.clone() else { return };
-        cx.spawn(async move |this, cx| {
-            let done = cx.background_executor().spawn(async move { client.answer_access(id, answer) }).await;
-            let _ = this.update(cx, |s, cx| {
-                // Gone already (timed out, or the member gave up) is fine.
-                let _ = done;
+        // Gone already (timed out, or the member gave up) is fine.
+        self.on_client(
+            cx,
+            move |c| {
+                let _ = c.answer_access(id, answer);
+            },
+            move |s, (), cx| {
                 if answer == AccessAnswer::Always {
                     s.refresh_access(cx);
                 }
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// End a terminal a member has open here.
@@ -223,18 +207,17 @@ impl Session {
 
     /// Replace the mesh's STUN servers.
     pub fn set_mesh_stun(&mut self, servers: Vec<String>, cx: &mut Context<Self>) {
-        let Some(client) = self.client.clone() else { return };
-        cx.spawn(async move |this, cx| {
-            let done = cx.background_executor().spawn(async move { client.set_mesh_stun(&servers) }).await;
-            let _ = this.update(cx, |s, cx| {
+        self.on_client(
+            cx,
+            move |c| c.set_mesh_stun(&servers),
+            |s, done, cx| {
                 match done {
                     Ok(()) => s.toasts.push(super::Toast::Done("STUN servers saved. Devices use them from their next start.".into())),
                     Err(e) => s.last_error = Some(format!("Couldn't save the STUN servers: {e}")),
                 }
                 s.refresh_access(cx);
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     /// Start the session for a terminal window, once it knows its size.

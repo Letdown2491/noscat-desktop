@@ -67,50 +67,19 @@ fn middle(path: &std::path::Path) -> String {
     format!("{head}...{tail}")
 }
 
-/// A card: its label above, then rows separated by hairlines.
+/// A card with its label above.
 fn card(title: &str, rows: Vec<AnyElement>, border: Hsla, surface: Hsla, muted: Hsla) -> Div {
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .rounded(px(10.))
-        .border_1()
-        .border_color(border)
-        .bg(surface);
-    let count = rows.len();
-    for (i, row) in rows.into_iter().enumerate() {
-        body = body.child(row);
-        if i + 1 < count {
-            body = body.child(div().h(px(1.)).mx_4().bg(border));
-        }
-    }
     div()
         .flex()
         .flex_col()
         .gap_2()
         .child(div().px_1().child(crate::ui::section_label(title.to_uppercase(), muted)))
-        .child(body)
+        .child(crate::ui::card(rows, border, Some(surface)))
 }
 
-/// A row: title and description on the left, its control on the right.
+/// A setting: its title and description, its control on the right.
 fn row(title: &str, description: Option<String>, control: impl IntoElement, muted: Hsla) -> Div {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_4()
-        .px_4()
-        .py_3()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .flex_1()
-                .min_w_0()
-                .child(Label::new(title.to_string()))
-                .children(description.map(|d| Label::new(d).text_sm().text_color(muted))),
-        )
-        .child(div().flex_shrink_0().child(control))
+    crate::ui::row(None, Label::new(title.to_string()), description.map(|d| Label::new(d).text_sm().text_color(muted)), control)
 }
 
 impl SettingsView {

@@ -217,37 +217,23 @@ fn row(
 ) -> gpui_kit::gpui::Stateful<gpui_kit::gpui::Div> {
     let id: SharedString = id.into();
     let words = state.words;
-    div()
-        .id(id.clone())
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .px_4()
-        .py_3()
-        .when(dim, |d| d.opacity(0.55))
-        .child(
-            div()
-                .id(SharedString::from(format!("{id}-state")))
-                .flex_shrink_0()
-                .p(px(4.))
-                .rounded_full()
-                .border_2()
-                .border_color(state.color)
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words.clone()).build(window, cx))
-                .child(Icon::new(icon).with_size(px(16.)).text_color(muted)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .flex_1()
-                .min_w_0()
-                .child(Label::new(title).font_weight(FontWeight::MEDIUM))
-                .child(Label::new(detail).text_sm().truncate().text_color(detail_color)),
-        )
-        .child(actions)
+    let halo = div()
+        .id(SharedString::from(format!("{id}-state")))
+        .flex_shrink_0()
+        .p(px(4.))
+        .rounded_full()
+        .border_2()
+        .border_color(state.color)
+        .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(words.clone()).build(window, cx))
+        .child(Icon::new(icon).with_size(px(16.)).text_color(muted));
+    crate::ui::row(
+        Some(halo.into_any_element()),
+        Label::new(title).font_weight(FontWeight::MEDIUM),
+        Some(Label::new(detail).text_sm().truncate().text_color(detail_color)),
+        actions,
+    )
+    .id(id)
+    .when(dim, |d| d.opacity(0.55))
 }
 
 /// An icon action with its name on hover.
@@ -255,13 +241,8 @@ fn icon_button(id: String, icon: IconName, tip: &'static str) -> Button {
     Button::new(SharedString::from(id)).icon(icon).ghost().compact().tooltip(tip)
 }
 
-/// A rounded, bordered group of rows with dividers between them.
 fn card(rows: Vec<AnyElement>, border: Hsla) -> impl IntoElement {
-    let mut card = div().flex().flex_col().rounded(px(10.)).border_1().border_color(border).overflow_hidden();
-    for (i, r) in rows.into_iter().enumerate() {
-        card = card.child(div().when(i > 0, |d| d.border_t_1().border_color(border)).child(r));
-    }
-    card
+    crate::ui::card(rows, border, None)
 }
 
 /// A section's title with its action on the right.
