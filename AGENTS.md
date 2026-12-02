@@ -318,3 +318,4 @@ closes.
 - Work on `main`; commit and push there. Tag `vX.Y.Z` only when the user
   calls a release complete: a `v*` tag push runs the release workflow
   (both Linux binaries, notes generated from the commits).
+- Packages: after the release job, `packages.yml` attaches a deb and an rpm (nfpm, `packaging/nfpm.yaml`, around the x11 binary taken from the release's own tarball, so they run exactly what was released) and an Alpine apk (`packaging/build-apk.sh` builds the tag's source on Alpine, since Alpine is musl). The apk is signed with the `APK_SIGN_PRIVATE_KEY` secret, the private half of `packaging/apk/noscat-desktop.rsa.pub`; never replace that key casually, since people trust it once. To add packages to an existing release, run `gh workflow run packages.yml -f tag=vX.Y.Z` from `main`. Runtime libraries the binary loads itself (Wayland, EGL, Vulkan) and the DejaVu fonts are declared by hand in both files: a new library the app loads must be added there too.

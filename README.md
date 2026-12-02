@@ -24,11 +24,28 @@ Status: early development. Version 0.9.0 runs Noscat 0.9.0.
 
 ## Install
 
-Download the latest x86_64 build from the
-[releases](https://github.com/Letdown2491/noscat-desktop/releases):
-`noscat-desktop-...` for Wayland, or `noscat-desktop-x11-...` for Xorg
-(it also needs libxkbcommon-x11). For the Wayland build, in the folder
-you downloaded it to:
+Download the package for your system from the [latest release](https://github.com/Letdown2491/noscat-desktop/releases/latest), then install it with your package manager. The packages are for x86_64 and work in both Wayland and Xorg sessions; your package manager installs the libraries they need.
+
+| System | Package | Install command |
+|---|---|---|
+| Debian 12 or newer, Ubuntu 22.04 or newer | `noscat-desktop_<version>_amd64.deb` | `sudo apt install ./noscat-desktop_<version>_amd64.deb` |
+| Fedora | `noscat-desktop-<version>-1.x86_64.rpm` | `sudo dnf install ./noscat-desktop-<version>-1.x86_64.rpm` |
+| Fedora Atomic (Silverblue, Kinoite) | the same rpm | `rpm-ostree install ./noscat-desktop-<version>-1.x86_64.rpm`, then restart |
+| openSUSE | the same rpm | `sudo zypper install --allow-unsigned-rpm ./noscat-desktop-<version>-1.x86_64.rpm` |
+| Alpine | `noscat-desktop-<version>-r0-x86_64.apk` | see below |
+
+The Alpine package is signed. As root, trust its key once, then install it:
+
+```
+wget -O /etc/apk/keys/noscat-desktop.rsa.pub https://github.com/Letdown2491/noscat-desktop/releases/latest/download/noscat-desktop.rsa.pub
+apk add ./noscat-desktop-<version>-r0-x86_64.apk
+```
+
+If you installed Noscat from a release archive before, remove that copy first: `rm -f ~/.local/bin/noscat-desktop ~/.local/share/applications/noscat-desktop.desktop ~/.local/share/icons/hicolor/scalable/apps/noscat-desktop.svg`. Its launcher entry would otherwise hide the package's. Your device and mesh stay as they are.
+
+### Other distributions
+
+Each release also has two archives: `noscat-desktop-...` for Wayland, and `noscat-desktop-x11-...` for Xorg, which also needs libxkbcommon-x11. For the Wayland build, in the folder you downloaded it to:
 
 ```
 mkdir noscat-desktop
@@ -41,10 +58,7 @@ sed "s|^Exec=.*|Exec=$HOME/.local/bin/noscat-desktop|" noscat-desktop.desktop \
   > ~/.local/share/applications/noscat-desktop.desktop
 ```
 
-Noscat is now in your app launcher. For the Xorg build, the archive and
-the program in it are named `noscat-desktop-x11`; use that name in the
-`tar` line and as the first file in the first `install` line. To build it
-yourself, see [Building](#building).
+Noscat is now in your app launcher. For the Xorg build, the archive and the program in it are named `noscat-desktop-x11`; use that name in the `tar` line and as the first file in the first `install` line. To build it yourself, see [Building](#building).
 
 ## Joining a mesh
 
@@ -266,7 +280,7 @@ target/release/noscat-desktop
 Xorg sessions need `cargo build --release --features x11`, which also needs
 libxkbcommon-x11 at run time (a Wayland-only machine without it cannot start
 that build). Releases ship both: `noscat-desktop` (Wayland) and
-`noscat-desktop-x11`.
+`noscat-desktop-x11`. The deb, rpm and Alpine packages hold the x11 build and depend on libxkbcommon-x11.
 
 To install your own build, with an entry in the app launcher:
 

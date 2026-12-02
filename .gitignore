@@ -1,3 +1,6 @@
 /target
 result
 *.log
+/staging
+/dist
+/packaging/apk/out

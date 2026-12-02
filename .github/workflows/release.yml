@@ -1,7 +1,8 @@
 # Release: a v* tag builds the two Linux binaries and attaches them to the
 # GitHub release: noscat-desktop (Wayland only, the default build) and
 # noscat-desktop-x11 (--features x11, needs libxkbcommon-x11 at run time).
-# Built on Ubuntu 22.04 for an old enough glibc.
+# Built on Ubuntu 22.04 for an old enough glibc. Then packages.yml adds
+# the deb, rpm and Alpine apk.
 name: release
 
 on:
@@ -62,3 +63,12 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+
+  # The deb, rpm and apk, once the release and its tarballs exist.
+  packages:
+    name: packages
+    needs: release
+    uses: ./.github/workflows/packages.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets: inherit

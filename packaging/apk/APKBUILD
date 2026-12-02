@@ -1,0 +1,45 @@
+# The Alpine package. Alpine is musl, so the glibc release binary cannot
+# run there: this builds the app from the tag's source on Alpine itself.
+# Build it with packaging/build-apk.sh, which sets the version and the
+# signing key; never with abuild by hand.
+
+pkgname=noscat-desktop
+pkgver=0.0.0
+pkgrel=0
+pkgdesc="Desktop app for Noscat: chat, files, services and terminals across your own device mesh"
+url="https://github.com/Letdown2491/noscat-desktop"
+arch="x86_64"
+license="MIT"
+# The libraries the binary links (dbus, xcb, xkbcommon) are found by
+# abuild's scan of the binary. These ones are loaded at run time, so the
+# scan cannot see them: Wayland, EGL and the Vulkan loader. The app
+# cannot start without a font, and DejaVu Sans Mono is the terminal's.
+depends="wayland-libs-client wayland-libs-egl mesa-egl vulkan-loader font-dejavu"
+makedepends="pkgconf fontconfig-dev freetype-dev libxkbcommon-dev
+	libxcb-dev wayland-dev vulkan-loader-dev dbus-dev clang-dev"
+# CI builds and tests the app on glibc; this package only builds it.
+options="!check net"
+source="$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+builddir="$srcdir/$pkgname-$pkgver"
+
+# rustup's stable toolchain, installed for the builder by build-apk.sh:
+# Alpine's cargo can be older than the lockfile needs.
+export PATH="$HOME/.cargo/bin:$PATH"
+# Rust's musl target links statically by default, which needs a static
+# archive of every C library; Alpine ships them shared. Link dynamically.
+export RUSTFLAGS="-C target-feature=-crt-static"
+
+build() {
+	# The x11 feature adds Xorg support beside Wayland; a package can
+	# depend on libxkbcommon-x11, so one build serves both sessions.
+	cargo build --release --locked --features x11
+}
+
+package() {
+	install -Dm755 target/release/noscat-desktop "$pkgdir"/usr/bin/noscat-desktop
+	install -Dm644 assets/noscat-desktop.desktop \
+		"$pkgdir"/usr/share/applications/noscat-desktop.desktop
+	install -Dm644 assets/noscat.svg \
+		"$pkgdir"/usr/share/icons/hicolor/scalable/apps/noscat-desktop.svg
+	install -Dm644 LICENSE "$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+}

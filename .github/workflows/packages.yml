@@ -1,0 +1,89 @@
+# Packages: the deb, the rpm and the Alpine apk for a published release,
+# attached to it beside the tarballs. The release workflow calls this
+# after publishing a tag. To add the packages to an existing release, run
+# it by hand from main with that release's tag (gh workflow run
+# packages.yml -f tag=v0.9.0): the packaging files then come from main,
+# and the release's notes and other files are left alone.
+#
+# - deb and rpm: nfpm (packaging/nfpm.yaml) packs the x11 binary from the
+#   release's own tarball, so they run exactly the released program.
+# - apk: Alpine is musl, so packaging/build-apk.sh builds the tag's source
+#   on Alpine, signed with APK_SIGN_PRIVATE_KEY (the private half of
+#   packaging/apk/noscat-desktop.rsa.pub, a repository secret).
+name: packages
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release's tag, such as v0.9.0
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, such as v0.9.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  deb-rpm:
+    name: deb and rpm
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage the released x11 binary
+        run: |
+          mkdir -p staging dist
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" \
+            -p "noscat-desktop-x11-$TAG-x86_64-linux.tar.gz" -O release.tar.gz
+          tar -xzf release.tar.gz -C staging
+          mv staging/noscat-desktop-x11 staging/noscat-desktop
+          ls -la staging
+      - name: Install nfpm
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Package
+        run: |
+          export VERSION="${TAG#v}"
+          nfpm package -f packaging/nfpm.yaml -p deb -t dist/
+          nfpm package -f packaging/nfpm.yaml -p rpm -t dist/
+          dpkg-deb --info dist/*.deb
+          dpkg-deb --contents dist/*.deb
+          ls -la dist
+      - name: Attach to the release
+        run: gh release upload "$TAG" dist/*.deb dist/*.rpm -R "$GITHUB_REPOSITORY" --clobber
+
+  apk:
+    name: apk (Alpine)
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      # Through podman rather than a container job: the runner's actions
+      # need glibc, which Alpine lacks. The image is alpine:3.22 by digest.
+      - name: Build the apk
+        env:
+          APK_SIGN_PRIVATE_KEY: ${{ secrets.APK_SIGN_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APK_SIGN_PRIVATE_KEY" ]; then
+            echo "APK_SIGN_PRIVATE_KEY is not set: a release apk must be signed with it" >&2
+            exit 1
+          fi
+          podman run --rm -v "$PWD:/srv:Z" -w /srv -e APK_SIGN_PRIVATE_KEY \
+            docker.io/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f \
+            sh packaging/build-apk.sh "${TAG#v}"
+      - name: Attach the apk and its public key to the release
+        run: |
+          cp packaging/apk/noscat-desktop.rsa.pub .
+          gh release upload "$TAG" packaging/apk/out/*.apk noscat-desktop.rsa.pub \
+            -R "$GITHUB_REPOSITORY" --clobber
