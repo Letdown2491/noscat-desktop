@@ -95,6 +95,10 @@ ksni = { version = "0.3", default-features = false, features = ["blocking", "tok
 # The storage key that seals the device files lives in the desktop
 # keyring (Secret Service over zbus, already in the tree for the tray).
 secret-service = { version = "5", default-features = false, features = ["rt-tokio", "crypto-rust"] }
+# A member's shared clipboard goes on this computer's over Wayland's
+# data-control protocol (as wl-copy does), which works without focus: the
+# toolkit's clipboard needs the focused window (src/clipboard.rs).
+wl-clipboard-rs = "0.9"
 
 [profile.release]
 lto = "thin"

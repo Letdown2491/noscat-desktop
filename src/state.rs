@@ -1633,7 +1633,7 @@ impl Session {
                 Effect::RefreshServices => self.refresh_services(cx),
                 Effect::RefreshPresence => self.refresh_presence(cx),
                 Effect::Control(ev) => self.control_event(ev, cx),
-                Effect::Clipboard(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Effect::Clipboard(text) => crate::clipboard::put(text, cx),
                 Effect::Notify { title, body } => notify(title, body),
                 Effect::RepaintAfter(after) => {
                     cx.spawn(async move |this, cx| {

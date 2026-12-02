@@ -163,7 +163,7 @@ fn message_item(item: &Item, last: bool, peer: &str, session: &Entity<Session>, 
                 move |_, _, cx| delete_here(cx)
             }),
     );
-    let line = div().flex().flex_row().items_center().gap_1().px_4().group(group);
+    let line = div().w_full().flex().flex_row().items_center().gap_1().px_4().group(group);
     let line = if item.outbound {
         line.child(div().flex_1()).child(delete).child(bubble)
     } else {
@@ -207,7 +207,10 @@ fn message_item(item: &Item, last: bool, peer: &str, session: &Entity<Session>, 
             .child(link(format!("retry-{index}"), "Try again").on_click(retry))
             .child(link(format!("delete-failed-{index}"), "Delete").on_click(move |_, _, cx| delete_here(cx)))
     });
+    // The full width: a list lays each item out on its own, and one sized
+    // to its content would squeeze the bubbles and misplace the sent ones.
     div()
+        .w_full()
         .flex()
         .flex_col()
         .children(divider)

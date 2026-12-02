@@ -1,6 +1,7 @@
 //! noscat desktop: GPUI front end over the embedded noscat-client runtime.
 
 mod app;
+mod clipboard;
 mod keystore;
 mod mesh;
 mod palette;
