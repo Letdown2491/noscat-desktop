@@ -108,9 +108,4 @@ codegen-units = 1
 # (third_party/README.md there): the published noscat crates name the
 # crates.io one. It stays until a FIPS release has the fixes.
 [patch.crates-io]
-# 0.10.0 development: the local noscat checkout (mounted at /noscat in the
-# container). A release drops the two noscat lines and takes nvpn-fips-core
-# from the noscat tag again.
-noscat-client = { path = "/noscat/crates/noscat-client" }
-noscat-core = { path = "/noscat/crates/noscat-core" }
-nvpn-fips-core = { path = "/noscat/third_party/nvpn-fips-core" }
+nvpn-fips-core = { git = "https://github.com/Letdown2491/noscat", tag = "v0.10.0" }
