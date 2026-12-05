@@ -1,7 +1,7 @@
 # The Alpine package. Alpine is musl, so the glibc release binary cannot
 # run there: this builds the app from the tag's source on Alpine itself.
-# Build it with packaging/build-apk.sh, which sets the version and the
-# signing key; never with abuild by hand.
+# Build it with packaging/build-apk.sh, which sets the version, then sign
+# it with packaging/sign-apk.sh; never with abuild by hand.
 
 pkgname=noscat-desktop
 pkgver=0.0.0
@@ -22,7 +22,7 @@ options="!check net"
 source="$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
 builddir="$srcdir/$pkgname-$pkgver"
 
-# rustup's stable toolchain, installed for the builder by build-apk.sh:
+# rustup's toolchain (a pinned version), installed for the builder by build-apk.sh:
 # Alpine's cargo can be older than the lockfile needs.
 export PATH="$HOME/.cargo/bin:$PATH"
 # Rust's musl target links statically by default, which needs a static

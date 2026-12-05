@@ -199,18 +199,23 @@ Linux):
   app is its own device), the mesh state (`mesh-state.json`, its rollback
   history `mesh-history.json`, and `relay-sync.json`), this computer's
   saved services (`services.json`), the URL names the services proxy has
-  seen (`url-names.json`, so an old device name redirects for 30 days)
-  and a `lock` file (one running device per directory).
+  seen (`url-names.json`, so an old device name redirects for 30 days),
+  the shared names (`shared-services.json`), the Activity page's refusals
+  (`activity.json`, the last 7 days) and a `lock` file (one running device
+  per directory).
   Membership is what lets other devices reach it.
 - `members.json`: the cached member list so startup renders instantly.
 - `settings.json`: device name and options, including **Reachable from
   the internet** (Settings): this computer becomes the mesh's meeting point
   for devices on other networks, like `noscat up --reachable`. It binds UDP
   41641, which the router must forward to it; one reachable device per
-  mesh is enough.
+  mesh is enough. Suggestions you answered with Don't ask again are kept
+  here too (as program names and, for network devices, their address and
+  port), owner-only but not encrypted.
 - `device/identity.nsec`, `device/mesh-state.json`,
   `device/mesh-history.json`, `device/access.json`,
-  `device/services.json` and `device/url-names.json` are encrypted with a
+  `device/services.json`, `device/url-names.json`,
+  `device/shared-services.json` and `device/activity.json` are encrypted with a
   key kept in the desktop keyring (GNOME Keyring, KWallet, KeePassXC);
   without a keyring they stay plain, and Settings says which.
 - `device/access.json`: the Access page, the rules for what each device
@@ -309,6 +314,8 @@ data in `~/.local/share/noscat-desktop` and received files in
   computer's services, the mesh's, port forwards), Settings, and the mesh join flow; plus
   the terminal window (`terminal.rs`).
 - `src/state/control.rs`: terminals, access rules and access asks.
+- `src/state/suggest.rs` and `src/state/shared.rs`: the Services page's
+  suggestions and shared names.
 - `scripts/run.sh`: runs the built app in the dev container, for hosts
   missing a runtime library (see Running).
 

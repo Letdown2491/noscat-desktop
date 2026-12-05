@@ -2,24 +2,30 @@
 # Builds the Alpine package for a released version, inside an Alpine
 # container (abuild refuses to run as root, so a builder user does it):
 #
-#   podman run --rm -v "$PWD:/srv:Z" -w /srv -e APK_SIGN_PRIVATE_KEY \
-#     docker.io/library/alpine:3.22 sh packaging/build-apk.sh 0.10.0
+#   mkdir -p packaging/apk/out
+#   podman run --rm -v "$PWD/packaging:/srv:ro,Z" -v "$PWD/packaging/apk/out:/out:Z" \
+#     docker.io/library/alpine:3.22 sh /srv/build-apk.sh 0.10.0
 #
 # The release workflow runs the same command. abuild downloads the tag's
 # source from GitHub, so the tag must already be pushed.
 #
-# APK_SIGN_PRIVATE_KEY is the private half of packaging/apk/
-# noscat-desktop.rsa.pub (a repository secret in CI). Every release is
-# signed with it, so people trust the public key once. Without it, the
-# build signs with a throwaway key, for local testing only.
+# The build runs every dependency's build script, so this container never
+# holds the release key: it signs with a throwaway key, and sign-apk.sh,
+# in a fresh container that runs nothing from the build, signs the result
+# with the real one. The packaging folder is mounted read-only, so the
+# build cannot change the script that signs it.
 #
-# Output: packaging/apk/out/noscat-desktop-<version>-r0-x86_64.apk
+# Output: /out/noscat-desktop-<version>-r0-x86_64.apk
 set -eu
 
 VERSION="${1:?usage: build-apk.sh <version>, such as 0.10.0}"
 WORK=/home/builder/pkg/noscat-desktop
-OUT=/srv/packaging/apk/out
+OUT=/out
 KEYNAME=noscat-desktop
+# rustup-init and the toolchain, pinned so a tag builds the same later.
+RUSTUP_VERSION=1.29.3
+RUSTUP_SHA256=1552169aba2836777136ccff7a381e95c17233b5d8250cd5e10ae3cb971bfcfc
+RUST_VERSION=1.100.1
 
 apk add -q abuild build-base sudo curl openssl pkgconf fontconfig-dev \
 	freetype-dev libxkbcommon-dev libxcb-dev wayland-dev \
@@ -34,30 +40,24 @@ chmod 0440 /etc/sudoers.d/builder
 mkdir -p /var/cache/distfiles "$WORK" "$OUT"
 chown root:abuild /var/cache/distfiles
 chmod g+w /var/cache/distfiles
-sed "s/^pkgver=.*/pkgver=$VERSION/" /srv/packaging/apk/APKBUILD > "$WORK/APKBUILD"
+sed "s/^pkgver=.*/pkgver=$VERSION/" /srv/apk/APKBUILD > "$WORK/APKBUILD"
 chown -R builder:builder /home/builder
 
-su builder -c "curl -fsSL https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --profile minimal"
+curl -fsSL -o /tmp/rustup-init \
+	"https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/x86_64-unknown-linux-musl/rustup-init"
+echo "$RUSTUP_SHA256  /tmp/rustup-init" | sha256sum -c -
+chmod 0755 /tmp/rustup-init
+su builder -c "/tmp/rustup-init -y --default-toolchain $RUST_VERSION --profile minimal"
 
 # The key's file name is part of each signature, so it stays
 # noscat-desktop.rsa: people install the public half as
 # /etc/apk/keys/noscat-desktop.rsa.pub.
+# A throwaway key: sign-apk.sh replaces its signature with the release
+# key's.
 install -d -o builder -g builder -m 0700 /home/builder/.abuild
-if [ -n "${APK_SIGN_PRIVATE_KEY:-}" ]; then
-	(umask 077 && printf '%s\n' "$APK_SIGN_PRIVATE_KEY" > "/home/builder/.abuild/$KEYNAME.rsa")
-	openssl rsa -in "/home/builder/.abuild/$KEYNAME.rsa" -pubout \
-		-out "/home/builder/.abuild/$KEYNAME.rsa.pub" 2>/dev/null
-	# The key in the secret must be the one the repo publishes.
-	if ! cmp -s "/home/builder/.abuild/$KEYNAME.rsa.pub" /srv/packaging/apk/noscat-desktop.rsa.pub; then
-		echo "APK_SIGN_PRIVATE_KEY does not match packaging/apk/noscat-desktop.rsa.pub" >&2
-		exit 1
-	fi
-else
-	echo "No APK_SIGN_PRIVATE_KEY: signing with a throwaway key (local testing only)" >&2
-	(umask 077 && openssl genrsa -out "/home/builder/.abuild/$KEYNAME.rsa" 4096 2>/dev/null)
-	openssl rsa -in "/home/builder/.abuild/$KEYNAME.rsa" -pubout \
-		-out "/home/builder/.abuild/$KEYNAME.rsa.pub" 2>/dev/null
-fi
+(umask 077 && openssl genrsa -out "/home/builder/.abuild/$KEYNAME.rsa" 4096 2>/dev/null)
+openssl rsa -in "/home/builder/.abuild/$KEYNAME.rsa" -pubout \
+	-out "/home/builder/.abuild/$KEYNAME.rsa.pub" 2>/dev/null
 echo "PACKAGER_PRIVKEY=\"/home/builder/.abuild/$KEYNAME.rsa\"" > /home/builder/.abuild/abuild.conf
 chown -R builder:builder /home/builder/.abuild
 # abuild indexes the built package as the builder and checks its

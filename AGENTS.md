@@ -216,6 +216,19 @@ closes.
   dims), and the rules, custom set, blocks, service rules, refusals, open streams and STUN list (`refresh_access`; `refresh_activity` for the last two, on `AccessRefused` and an answered ask). `after_start` turns access prompts on: this app
   answers asks, so a member's control can ask instead of being refused.
   Every client call here runs on the background executor.
+- `src/state/suggest.rs`: `SuggestState` (0.10.0): this computer's
+  suggestions (`suggest_services`, refreshed while Services shows in an
+  open window), the network's (`look_on_network`, on request), the
+  dev-server toast (a watch that skips while the window is closed) and
+  `Settings::never_suggest` (Don't ask again, kept in `settings.json`).
+  `control_stopped` resets the look in progress, so it never sticks.
+- `src/state/shared.rs`: shared names (0.10.0): `SharedRow` (name, URL,
+  the host serving it now), `save_shared` (a rename saves the new name and
+  removes the old in one client call, and always answers the form) and
+  `remove_shared`. The Services page's Shared names section and form
+  (`shared_section`, `shared_form_view`) list hosts no member offers now
+  as "(not offered now)", so they can be taken out, and refuse a name
+  another shared name has.
 
 ## Runtime behavior the app must handle (mirrors the Android phase-1 list)
 
@@ -273,8 +286,9 @@ closes.
 - `keystore::init` runs first in `main`: a 32-byte storage key from the
   Secret Service keyring (created there on first use) goes to
   `noscat_client::set_storage_key`, sealing `identity.nsec`,
-  `mesh-state.json`, `mesh-history.json`, `access.json`, `services.json`
-  and `url-names.json`; plain files migrate. No keyring: plain files, as
+  `mesh-state.json`, `mesh-history.json`, `access.json`, `services.json`,
+  `url-names.json`, `shared-services.json` and `activity.json`; plain
+  files migrate. No keyring: plain files, as
   before. Sealed files whose key cannot be read: the key is never
   replaced, the device refuses to start, Settings says why. Settings >
   Network > Device keys shows which.
@@ -315,4 +329,4 @@ closes.
 - Work on `main`; commit and push there. Tag `vX.Y.Z` only when the user
   calls a release complete: a `v*` tag push runs the release workflow
   (both Linux binaries, notes generated from the commits).
-- Packages: after the release job, `packages.yml` attaches a deb and an rpm (nfpm, `packaging/nfpm.yaml`, around the x11 binary taken from the release's own tarball, so they run exactly what was released) and an Alpine apk (`packaging/build-apk.sh` builds the tag's source on Alpine, since Alpine is musl). The apk is signed with the `APK_SIGN_PRIVATE_KEY` secret, the private half of `packaging/apk/noscat-desktop.rsa.pub`; never replace that key casually, since people trust it once. To add packages to an existing release, run `gh workflow run packages.yml -f tag=vX.Y.Z` from `main`. Runtime libraries the binary loads itself (Wayland, EGL, Vulkan) and the DejaVu fonts are declared by hand in both files: a new library the app loads must be added there too.
+- Packages: after the release job, `packages.yml` attaches a deb and an rpm (nfpm, `packaging/nfpm.yaml`, around the x11 binary taken from the release's own tarball, so they run exactly what was released) and an Alpine apk (`packaging/build-apk.sh` builds the tag's source on Alpine, since Alpine is musl). The build signs with a throwaway key and never sees the real one, since it runs every dependency's build script; `packaging/sign-apk.sh`, in a fresh container with the packaging folder read-only, swaps in the signature of the `APK_SIGN_PRIVATE_KEY` secret (the private half of `packaging/apk/noscat-desktop.rsa.pub`, the only secret the release passes to `packages.yml`) and checks it with `apk verify`. Never replace that key casually, since people trust it once. rustup-init and the Rust version are pinned in `build-apk.sh`. To add packages to an existing release, run `gh workflow run packages.yml -f tag=vX.Y.Z` from `main`. Runtime libraries the binary loads itself (Wayland, EGL, Vulkan) and the DejaVu fonts are declared by hand in both files: a new library the app loads must be added there too.

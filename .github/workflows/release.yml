@@ -71,4 +71,6 @@ jobs:
     uses: ./.github/workflows/packages.yml
     with:
       tag: ${{ github.ref_name }}
-    secrets: inherit
+    # Only the secret it needs.
+    secrets:
+      APK_SIGN_PRIVATE_KEY: ${{ secrets.APK_SIGN_PRIVATE_KEY }}
