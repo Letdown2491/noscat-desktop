@@ -29,7 +29,7 @@ RUST_VERSION=1.100.1
 
 apk add -q abuild build-base sudo curl openssl pkgconf fontconfig-dev \
 	freetype-dev libxkbcommon-dev libxcb-dev wayland-dev \
-	vulkan-loader-dev dbus-dev clang-dev
+	vulkan-loader-dev
 
 # A build container, not a security boundary: the builder may use sudo,
 # which abuild needs to install the build dependencies.

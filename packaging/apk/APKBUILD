@@ -10,13 +10,13 @@ pkgdesc="Desktop app for Noscat: chat, files, services and terminals across your
 url="https://github.com/Letdown2491/noscat-desktop"
 arch="x86_64"
 license="MIT"
-# The libraries the binary links (dbus, xcb, xkbcommon) are found by
+# The libraries the binary links (xcb, xkbcommon) are found by
 # abuild's scan of the binary. These ones are loaded at run time, so the
 # scan cannot see them: Wayland, EGL and the Vulkan loader. The app
 # cannot start without a font, and DejaVu Sans Mono is the terminal's.
 depends="wayland-libs-client wayland-libs-egl mesa-egl vulkan-loader font-dejavu"
 makedepends="pkgconf fontconfig-dev freetype-dev libxkbcommon-dev
-	libxcb-dev wayland-dev vulkan-loader-dev dbus-dev clang-dev"
+	libxcb-dev wayland-dev vulkan-loader-dev"
 # CI builds and tests the app on glibc; this package only builds it.
 options="!check net"
 source="$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"

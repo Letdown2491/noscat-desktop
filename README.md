@@ -240,9 +240,9 @@ Built with GPUI (through gpui-kit) in pure Rust. It embeds the
 `nvpn-fips-core` from its `v0.10.0` tag), so there is no protocol code
 here. [AGENTS.md](AGENTS.md) describes the code in detail.
 
-Plain cargo works wherever a Rust toolchain exists (on glibc Linux with the
-libdbus and libclang development packages installed, which Noscat's FIPS
-data plane needs):
+Plain cargo works wherever a Rust toolchain exists (on Linux with the
+fontconfig, freetype, xkbcommon, xcb, Wayland and Vulkan development
+packages installed):
 
 ```
 cargo build --release

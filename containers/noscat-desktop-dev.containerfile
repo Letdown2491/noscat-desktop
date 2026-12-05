@@ -10,8 +10,6 @@
 # compiler and the fontconfig/freetype dev packages (yeslogic-fontconfig-sys
 # and freetype-sys run pkg-config in their build scripts), and the xkbcommon
 # dev libs for the final link.
-# noscat 0.5's FIPS data plane links libdbus (dbus-devel) and generates
-# bindings with bindgen (clang-devel).
 # The app can also run in this image (scripts/run.sh) on hosts missing a
 # runtime library: GPUI draws with Vulkan (vulkan-loader, Mesa drivers) on
 # the host's Wayland socket (libwayland-client/cursor). libxkbcommon-x11 is
@@ -30,6 +28,5 @@ RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable --pr
 RUN dnf -y install gcc gcc-c++ pkgconf-pkg-config git \
     fontconfig-devel freetype-devel \
     libxkbcommon-devel libxkbcommon-x11-devel \
-    dbus-devel clang-devel \
     vulkan-loader mesa-vulkan-drivers libwayland-client libwayland-cursor \
   && dnf clean all
