@@ -367,7 +367,7 @@ impl AccessView {
         let Some(rules) = d.rules else {
             return muted_line("Loading...", muted).into_any_element();
         };
-        let mut out = div().flex().flex_col().gap_5().max_w(px(720.));
+        let mut out = div().flex().flex_col().gap_5().w_full();
 
         // Name, presence, own rules or the defaults.
         let reset = d.custom.then(|| {
@@ -566,7 +566,7 @@ impl AccessView {
             .flex()
             .flex_col()
             .gap_3()
-            .max_w(px(860.))
+            .w_full()
             .child(muted_line(
                 "Who may use each service on this computer. A device that is blocked, or may not use services, can use none of them.",
                 muted,
@@ -735,7 +735,7 @@ impl AccessView {
                 .collect();
             (asks, open, hosted, refusals, recent)
         };
-        let mut out = div().flex().flex_col().gap_5().max_w(px(860.));
+        let mut out = div().flex().flex_col().gap_5().w_full();
 
         // Waiting.
         if !asks.is_empty() {
@@ -996,7 +996,7 @@ impl AccessView {
             .flex()
             .flex_col()
             .gap_3()
-            .max_w(px(860.))
+            .w_full()
             .child(
                 Label::new("For devices without rules of their own")
                     .font_weight(FontWeight::MEDIUM),
