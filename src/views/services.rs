@@ -19,7 +19,7 @@ use gpui_kit::gpui::{
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_kit_assets::IconName;
-use noscat_client::{MeshService, Service, ServiceAccess, ServiceKind, Suggestion};
+use noscat_client::{MeshService, Service, ServiceAccess, ServiceKind, SharedHost, SharedService, Suggestion};
 
 use crate::palette;
 use crate::state::{RunMode, Session};
@@ -47,9 +47,21 @@ fn local_port_for(remote: u16) -> u16 {
     if remote < 1024 { remote + 8000 } else { remote }
 }
 
+/// The form for a name served by backup hosts (0.10.0).
+struct SharedForm {
+    name: Entity<InputState>,
+    /// The chosen hosts, first choice first, in the order clicked.
+    hosts: Vec<SharedHost>,
+    /// The name being edited; `None` for a new one.
+    editing: Option<String>,
+    error: Option<String>,
+    busy: bool,
+}
+
 pub struct ServicesView {
     session: Entity<Session>,
     add: Option<AddForm>,
+    shared_form: Option<SharedForm>,
     /// The Forward editor under a member's TCP service: (member npub,
     /// service name), its local port field and validation error.
     service_forward: Option<(String, String, Entity<InputState>, Option<String>)>,
@@ -59,7 +71,7 @@ pub struct ServicesView {
 
 impl ServicesView {
     pub fn new(session: Entity<Session>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
-        Self { session, add: None, service_forward: None, copied: None }
+        Self { session, add: None, shared_form: None, service_forward: None, copied: None }
     }
 
     /// Open the Add service form (the page header's button).
@@ -648,6 +660,256 @@ impl ServicesView {
         out
     }
 
+    /// Open the shared name form, new or for one saved.
+    fn open_shared(&mut self, from: Option<SharedService>, window: &mut Window, cx: &mut Context<Self>) {
+        let value = from.as_ref().map(|s| s.name.clone());
+        let name = cx.new(|cx| {
+            let i = InputState::new(window, cx).placeholder("e.g. photos");
+            match value {
+                Some(v) => i.default_value(v),
+                None => i,
+            }
+        });
+        cx.subscribe_in(&name, window, |this, _, ev: &InputEvent, _, cx| match ev {
+            InputEvent::PressEnter { .. } => this.save_shared(cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        })
+        .detach();
+        name.update(cx, |i, cx| i.focus(window, cx));
+        self.shared_form = Some(SharedForm {
+            name,
+            editing: from.as_ref().map(|s| s.name.clone()),
+            hosts: from.map(|s| s.hosts).unwrap_or_default(),
+            error: None,
+            busy: false,
+        });
+        cx.notify();
+    }
+
+    fn save_shared(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.shared_form.as_mut() else { return };
+        if form.busy {
+            return;
+        }
+        let name = form.name.read(cx).value().trim().to_lowercase();
+        if let Err(e) = noscat_core::services::check_name(&name) {
+            form.error = Some(if name.is_empty() { "Give it a name, e.g. photos".to_string() } else { short_name_error(&e) });
+            cx.notify();
+            return;
+        }
+        if form.hosts.is_empty() {
+            form.error = Some("Choose the devices that serve it, first choice first".into());
+            cx.notify();
+            return;
+        }
+        let service = SharedService { name: name.clone(), hosts: form.hosts.clone() };
+        let renamed = form.editing.clone().filter(|old| *old != name);
+        form.error = None;
+        form.busy = true;
+        cx.notify();
+        let view = cx.entity().downgrade();
+        self.session.update(cx, |s, cx| {
+            // A renamed one is saved under its new name, then the old goes.
+            s.save_shared(service, cx, move |err, cx| {
+                let ok = err.is_none();
+                let _ = view.update(cx, |this, cx| {
+                    if ok {
+                        this.shared_form = None;
+                        if let Some(old) = renamed {
+                            this.session.update(cx, |s, cx| s.remove_shared(old, cx));
+                        }
+                    } else if let Some(form) = this.shared_form.as_mut() {
+                        form.error = err;
+                        form.busy = false;
+                    }
+                    cx.notify();
+                });
+            });
+        });
+    }
+
+    /// Names served by backup hosts (0.10.0): each with where it opens,
+    /// its hosts in order and the one serving it now; then the form.
+    fn shared_section(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let muted = theme.muted_foreground;
+        let session = self.session.read(cx);
+        let candidates: Vec<(SharedHost, String)> = session
+            .mesh_services
+            .iter()
+            .filter(|m| !m.this_device && m.service.kind == ServiceKind::Web)
+            .map(|m| {
+                let who = m.member_name.clone().unwrap_or_else(|| session.peer_name(&m.npub));
+                (SharedHost { npub: m.npub.clone(), service: m.service.name.clone() }, format!("{} on {who}", m.service.name))
+            })
+            .collect();
+        if session.shared.is_empty() && self.shared_form.is_none() && candidates.is_empty() {
+            return Vec::new();
+        }
+        let host_words = |h: &SharedHost| format!("{} on {}", h.service, session.peer_name(&h.npub));
+        // Names first: the buttons below need the context back.
+        let prepared: Vec<_> = session
+            .shared
+            .iter()
+            .map(|r| (r.clone(), r.service.hosts.iter().map(host_words).collect::<Vec<_>>(), r.serving.as_ref().map(host_words)))
+            .collect();
+        let mut rows = Vec::new();
+        for (i, (r, order, serving)) in prepared.into_iter().enumerate() {
+            let (state, detail) = match serving {
+                Some(by) => (
+                    State { color: palette::success(), words: format!("Served by {by}") },
+                    format!("{} · served by {by}", r.url.as_deref().and_then(shown).unwrap_or_default()),
+                ),
+                None => (
+                    State { color: theme.border, words: "Not opened yet".into() },
+                    format!("{} · {}", r.url.as_deref().and_then(shown).unwrap_or_default(), order.join(", then ")),
+                ),
+            };
+            let detail = detail.trim_start_matches(" · ").to_string();
+            let mut actions = div().flex().flex_row().items_center().gap_1();
+            if let Some(u) = &r.url {
+                actions = actions
+                    .child(self.copy_button(format!("copy-shared-{i}"), u, cx))
+                    .child(Self::open_button(format!("open-shared-{i}"), u.clone(), true, cx));
+            }
+            let edit = r.service.clone();
+            let name = r.service.name.clone();
+            actions = actions
+                .child(icon_button(format!("edit-shared-{i}"), IconName::Pencil, "Change its devices").on_click(cx.listener(
+                    move |this, _, window, cx| this.open_shared(Some(edit.clone()), window, cx),
+                )))
+                .child(icon_button(format!("remove-shared-{i}"), IconName::Trash, "Forget this name").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let name = name.clone();
+                        this.session.update(cx, |s, cx| s.remove_shared(name, cx));
+                    },
+                )));
+            rows.push(
+                row(
+                    format!("shared-{i}"),
+                    IconName::Globe,
+                    state,
+                    r.service.name.clone(),
+                    detail,
+                    muted,
+                    false,
+                    actions.into_any_element(),
+                    muted,
+                )
+                .into_any_element(),
+            );
+        }
+        let new = Button::new("new-shared")
+            .icon(IconName::Plus)
+            .label("New shared name")
+            .compact()
+            .disabled(self.shared_form.is_some() || candidates.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.open_shared(None, window, cx)));
+        let mut out = vec![section("SHARED NAMES", Some(new.into_any_element()), muted).into_any_element()];
+        if let Some(form) = &self.shared_form {
+            out.push(self.shared_form_view(form, &candidates, cx));
+        }
+        if rows.is_empty() {
+            if self.shared_form.is_none() {
+                out.push(
+                    hint(
+                        "When several devices run the same web app, one name can open whichever of them answers first.",
+                        theme.border,
+                        muted,
+                    )
+                    .into_any_element(),
+                );
+            }
+        } else {
+            out.push(card(rows, theme.border).into_any_element());
+        }
+        out
+    }
+
+    fn shared_form_view(&self, form: &SharedForm, candidates: &[(SharedHost, String)], cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let muted = theme.muted_foreground;
+        let name = form.name.read(cx).value().trim().to_lowercase();
+        let port = self.session.read(cx).proxy_port.unwrap_or(7080);
+        let preview = format!("Opens at {}.shared.localhost:{port}", if name.is_empty() { "name" } else { &name });
+        let mut picks = div().flex().flex_col().gap_1();
+        for (i, (h, words)) in candidates.iter().enumerate() {
+            let at = form.hosts.iter().position(|x| x == h);
+            let label = match at {
+                Some(n) => format!("{}. {words}", n + 1),
+                None => words.clone(),
+            };
+            let h = h.clone();
+            picks = picks.child(
+                div().child(Button::new(SharedString::from(format!("pick-shared-{i}"))).label(label).compact().ghost().selected(at.is_some()).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if let Some(form) = this.shared_form.as_mut() {
+                            match form.hosts.iter().position(|x| *x == h) {
+                                Some(n) => {
+                                    form.hosts.remove(n);
+                                }
+                                None => form.hosts.push(h.clone()),
+                            }
+                            form.error = None;
+                        }
+                        cx.notify();
+                    }),
+                )),
+            );
+        }
+        let busy = form.busy;
+        div()
+            .mb_2()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.secondary)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .w(px(200.))
+                    .child(Label::new("Name").text_xs().text_color(muted))
+                    .child(Input::new(&form.name)),
+            )
+            .child(Label::new(preview).text_sm().text_color(muted))
+            .child(Label::new("Devices that serve it, first choice first").text_xs().text_color(muted))
+            .child(picks)
+            .child(
+                Label::new(
+                    "It stays with one device until that device cannot be reached, then moves to the next.                      The devices share no data, so moving may need a new sign-in, and each of them can receive                      the site's login cookies: choose only devices you trust with that login.",
+                )
+                .text_sm()
+                .text_color(muted),
+            )
+            .children(form.error.clone().map(|e| Label::new(e).text_sm().text_color(palette::danger())))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .child(
+                        Button::new("save-shared")
+                            .label(if busy { "Saving..." } else { "Save" })
+                            .primary()
+                            .compact()
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_shared(cx))),
+                    )
+                    .child(Button::new("cancel-shared").label("Cancel").compact().on_click(cx.listener(|this, _, _, cx| {
+                        this.shared_form = None;
+                        cx.notify();
+                    }))),
+            )
+            .into_any_element()
+    }
+
     /// Suggested services (0.10.0): what this computer listens on, and
     /// after Look on the network, what devices there announce. Share opens
     /// the Add form filled in, for chosen devices; nothing is offered to
@@ -960,6 +1222,7 @@ impl Render for ServicesView {
         let own = self.own_rows(cx);
         let mesh = self.mesh_cards(cx);
         let forwards = self.forward_rows(cx);
+        let shared = self.shared_section(cx);
 
         let add_button = Button::new("add-service")
             .icon(IconName::Plus)
@@ -982,6 +1245,7 @@ impl Render for ServicesView {
             body = body.child(hint("Services other devices offer show here, ready to open or forward.", theme.border, muted));
         }
         body = body.children(mesh);
+        body = body.children(shared);
         // Forwards start from a service's Forward; the section lists what
         // runs, and only while something does.
         if !forwards.is_empty() {

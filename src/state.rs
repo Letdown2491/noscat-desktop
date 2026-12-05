@@ -10,6 +10,7 @@
 
 
 pub mod control;
+pub mod shared;
 pub mod suggest;
 mod store;
 
@@ -474,6 +475,8 @@ pub struct Session {
     /// Every member's services with the URL that opens each here, members
     /// in roster order (this computer's own included).
     pub mesh_services: Vec<noscat_client::MeshService>,
+    /// Names served by backup hosts (0.10.0).
+    pub shared: Vec<shared::SharedRow>,
     /// The port the client's services proxy listens on (`None` while it
     /// is not running): this computer's own services' addresses.
     pub proxy_port: Option<u16>,
@@ -570,6 +573,7 @@ impl Session {
             last_error,
             services: Vec::new(),
             mesh_services: Vec::new(),
+            shared: Vec::new(),
             proxy_port: None,
             live_ports: Default::default(),
             error_action: None,
@@ -778,7 +782,10 @@ impl Session {
                         });
                     }
                     // Suggested services follow on the same beat.
-                    let _ = this.update(cx, |s, cx| s.refresh_suggestions(cx));
+                    let _ = this.update(cx, |s, cx| {
+                        s.refresh_suggestions(cx);
+                        s.refresh_shared(cx);
+                    });
                     next = std::time::Instant::now() + wait;
                 }
                 cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
@@ -1380,11 +1387,12 @@ impl Session {
     pub fn refresh_services(&mut self, cx: &mut Context<Self>) {
         self.on_client(
             cx,
-            |c| (c.services(), c.mesh_services(), c.proxy_port()),
-            |s, (own, all, proxy), _| {
+            |c| ((c.services(), c.mesh_services(), c.proxy_port()), shared::rows(c)),
+            |s, ((own, all, proxy), shared), _| {
                 s.services = own;
                 s.mesh_services = all;
                 s.proxy_port = proxy;
+                s.shared = shared;
             },
         );
     }
