@@ -748,7 +748,9 @@ impl Session {
                 let Ok((shown, ports)) = this.update(cx, |s, _| {
                     // On screen, focused or not (a terminal beside it may be
                     // starting the server being watched).
-                    (s.tab == Tab::Services && s.main_window.is_some(), s.services.iter().map(|s| s.port).collect::<Vec<u16>>())
+                    // Ports on this computer: a LAN service's is on its device.
+                    let ports = s.services.iter().filter(|s| s.host.is_none()).map(|s| s.port).collect::<Vec<u16>>();
+                    (s.tab == Tab::Services && s.main_window.is_some(), ports)
                 }) else {
                     break;
                 };
@@ -1352,7 +1354,8 @@ impl Session {
         let Some(client) = self.client.clone() else {
             return;
         };
-        let id = client.forward_port(peer, format!("127.0.0.1:{local_port}").parse().unwrap(), service.port);
+        // By name, so a member's LAN services work too.
+        let id = client.forward_service(peer, format!("127.0.0.1:{local_port}").parse().unwrap(), service);
         self.forwards.push(Forward {
             id,
             peer: peer.to_string(),
@@ -1432,7 +1435,7 @@ impl Session {
     pub fn stop_forward(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(client) = self.client.clone() {
             client.cancel_forward(id);
-            if let Some(f) = self.forwards.iter().find(|f| f.id == id).filter(|f| f.remote_port != 0) {
+            if let Some(f) = self.forwards.iter().find(|f| f.id == id).filter(|f| f.service.is_some() || f.remote_port != 0) {
                 self.toasts.push(Toast::ForwardStopped(f.clone()));
             }
             cx.notify();

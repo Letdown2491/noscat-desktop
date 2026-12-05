@@ -29,6 +29,10 @@ struct AddForm {
     name: Entity<InputState>,
     port: Entity<InputState>,
     tcp: bool,
+    /// On a device on the network (0.10.0), at `address`, rather than on
+    /// this computer.
+    lan: bool,
+    address: Entity<InputState>,
     /// Who may use it: chosen devices (none yet) until the user picks.
     access: ServiceAccess,
     error: Option<String>,
@@ -38,6 +42,7 @@ struct AddForm {
 /// The port on this computer a forward to `remote` starts with: the same
 /// number (`localhost:5432` reaches the database), moved above 1024 when
 /// it is a privileged one (22 becomes 8022, 80 becomes 8080).
+/// A member's LAN service has no port to start from (0): 8000 then.
 fn local_port_for(remote: u16) -> u16 {
     if remote < 1024 { remote + 8000 } else { remote }
 }
@@ -64,7 +69,8 @@ impl ServicesView {
         }
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. grafana"));
         let port = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 3000"));
-        for input in [&name, &port] {
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 192.168.1.50"));
+        for input in [&name, &port, &address] {
             cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| match ev {
                 InputEvent::PressEnter { .. } => this.add_service(cx),
                 // The address preview follows the name.
@@ -74,7 +80,16 @@ impl ServicesView {
             .detach();
         }
         name.update(cx, |i, cx| i.focus(window, cx));
-        self.add = Some(AddForm { name, port, tcp: false, access: ServiceAccess::Chosen(Vec::new()), error: None, busy: false });
+        self.add = Some(AddForm {
+            name,
+            port,
+            tcp: false,
+            lan: false,
+            address,
+            access: ServiceAccess::Chosen(Vec::new()),
+            error: None,
+            busy: false,
+        });
         cx.notify();
     }
 
@@ -98,6 +113,29 @@ impl ServicesView {
             cx.notify();
             return;
         };
+        let host = if form.lan {
+            let text = form.address.read(cx).value().trim().to_string();
+            let checked = text
+                .parse::<std::net::IpAddr>()
+                .map_err(|_| {
+                    if text.is_empty() {
+                        "Enter the device's address, e.g. 192.168.1.50".to_string()
+                    } else {
+                        format!("{text} is not an IP address (names are not used, so DNS cannot redirect it)")
+                    }
+                })
+                .and_then(|ip| noscat_core::services::check_lan_host(ip).map(|()| ip));
+            match checked {
+                Ok(ip) => Some(ip),
+                Err(e) => {
+                    form.error = Some(e);
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let kind = if form.tcp { ServiceKind::Tcp } else { ServiceKind::Web };
         let access = form.access.clone();
         form.error = None;
@@ -105,7 +143,7 @@ impl ServicesView {
         cx.notify();
         let view = cx.entity().downgrade();
         self.session.update(cx, |s, cx| {
-            s.add_service(Service { name, port, kind }, Some(access), cx, move |error, cx| {
+            s.add_service(Service { name, port, kind, host }, Some(access), cx, move |error, cx| {
                 let _ = view.update(cx, |v, cx| {
                     match error {
                         // Done: the form closes, the row appears.
@@ -300,6 +338,18 @@ impl ServicesView {
         };
         let stopped = session.mode == RunMode::Stopped;
         let tcp = form.tcp;
+        let lan = form.lan;
+        let place = |id: &'static str, label: &'static str, want_lan: bool, cx: &mut Context<Self>| {
+            Button::new(id).label(label).compact().ghost().selected(lan == want_lan).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(form) = this.add.as_mut() {
+                        form.lan = want_lan;
+                        form.error = None;
+                    }
+                    cx.notify();
+                },
+            ))
+        };
         let kind = |id: &'static str, label: &'static str, want_tcp: bool, cx: &mut Context<Self>| {
             Button::new(id).label(label).compact().ghost().selected(tcp == want_tcp).on_click(cx.listener(
                 move |this, _, _, cx| {
@@ -334,11 +384,32 @@ impl ServicesView {
                     div()
                         .flex()
                         .flex_row()
+                        .items_center()
+                        .gap_3()
+                        .child(Label::new("Where").text_xs().text_color(theme.muted_foreground))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .p(px(2.))
+                                .gap(px(2.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(theme.border)
+                                .child(place("where-here", "This computer", false, cx))
+                                .child(place("where-lan", "A device on the network", true, cx)),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
                         .flex_wrap()
                         .items_end()
                         .gap_3()
                         .child(field("Name", &form.name, px(200.)))
-                        .child(field("Port on this computer", &form.port, px(160.)))
+                        .when(lan, |d| d.child(field("Its address", &form.address, px(180.))))
+                        .child(field(if lan { "Its port" } else { "Port on this computer" }, &form.port, px(160.)))
                         .child(
                             div()
                                 .flex()
@@ -353,6 +424,16 @@ impl ServicesView {
                         ),
                 )
                 .child(Label::new(preview).text_sm().text_color(theme.muted_foreground))
+                .when(lan, |d| {
+                    d.child(
+                        Label::new(
+                            "Members reach it through this computer, and it sees this computer's address, not theirs. \
+                             Reserve its address on your router, or it may later belong to another device.",
+                        )
+                        .text_sm()
+                        .text_color(theme.muted_foreground),
+                    )
+                })
                 .child(self.access_choice(cx))
                 .children(form.error.clone().map(|e| Label::new(e).text_sm().text_color(palette::danger())))
                 .child(
@@ -476,11 +557,15 @@ impl ServicesView {
         let mut out = Vec::new();
         for s in services {
             let web = s.kind == ServiceKind::Web;
-            let up = live.contains(&s.port);
+            // A device on the network (0.10.0): not probed from here.
+            let lan = s.host.map(|ip| std::net::SocketAddr::new(ip, s.port));
+            let up = lan.is_some() || live.contains(&s.port);
             let url = if web { own_url(&s.name, &device, proxy) } else { None };
             // Down: say why, since members get an error page. Up: where
             // members reach it (the port is what the user already knows).
-            let (detail, detail_color) = if !up {
+            let (detail, detail_color) = if let Some(at) = lan {
+                (format!("{at} on the network, {}", if web { "web" } else { "TCP" }), theme.muted_foreground)
+            } else if !up {
                 (format!("Nothing listens on port {}", s.port), palette::amber())
             } else if !web {
                 (format!("TCP, port {}", s.port), theme.muted_foreground)
@@ -490,7 +575,9 @@ impl ServicesView {
                     theme.muted_foreground,
                 )
             };
-            let state = if up {
+            let state = if let Some(at) = lan {
+                State { color: theme.border, words: format!("A device on the network, at {at}") }
+            } else if up {
                 State { color: palette::success(), words: format!("Running: port {} answers", s.port) }
             } else {
                 State { color: palette::amber(), words: format!("Not running: nothing listens on port {}", s.port) }
@@ -514,12 +601,11 @@ impl ServicesView {
                 if let Some(u) = &url {
                     actions = actions.child(self.copy_button(format!("copy-own-{}", s.name), u, cx));
                 }
-                actions = actions.child(Self::open_button(
-                    format!("open-own-{}", s.name),
-                    format!("http://localhost:{}", s.port),
-                    up,
-                    cx,
-                ));
+                let here = match lan {
+                    Some(at) => format!("http://{at}"),
+                    None => format!("http://localhost:{}", s.port),
+                };
+                actions = actions.child(Self::open_button(format!("open-own-{}", s.name), here, up, cx));
             }
             let service = s.clone();
             actions = actions.child(
@@ -604,7 +690,11 @@ impl ServicesView {
                                     this.open_service_forward(&npub, &service, window, cx)
                                 })),
                         );
-                        format!("TCP, port {}", m.service.port)
+                        if m.service.on_lan() {
+                            "TCP, on its network".to_string()
+                        } else {
+                            format!("TCP, port {}", m.service.port)
+                        }
                     }
                 };
                 let state = if m.online {

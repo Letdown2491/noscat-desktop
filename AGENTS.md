@@ -163,10 +163,10 @@ closes.
   state as an icon plus a word; speed and time left on active transfers),
   `services` (sections that carry their own actions, rows in cards with
   icon actions and a status ring around the icon: This computer, saved
-  services with Add service and remove with Undo, the ring green while
-  something listens on the port (`Session::live_ports`); In the mesh, a
+  services with Add service (Where: this computer, or a device on the network at a private address checked with `check_lan_host`; who may use it) and remove with Undo, the ring green while
+  something listens on the port (`Session::live_ports`; a LAN service is not probed, its ring stays neutral and Open goes to its address); In the mesh, a
   card per member, Copy and Open for web services, Forward for TCP ones,
-  the ring green online and grey offline; Port forwards, the running ones,
+  the ring green online and grey offline, a LAN service (port 0) "on its network"; forwards open services by name (`forward_service`); Port forwards, the running ones,
   shown only while any run: a forward starts from a service's Forward,
   nowhere else, its local port starting as the service's, above 1024),
   `settings` (cards: This computer (name with Saved feedback, Show pairing

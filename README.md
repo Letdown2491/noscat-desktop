@@ -155,7 +155,7 @@ the removal completes when one next comes online.
 
 **This computer** lists the services this computer offers the mesh: a port
 on this computer with a name (`grafana` on port 3000), web or TCP. **Add
-service** names one and who may use it (chosen devices to start with, everyone or nobody); the trash icon stops offering it (with Undo, which brings its rule back too). They are served whenever Noscat is connected; each row says who may use it, and its shield icon opens the Access page's Services tab. The ring around a service's icon is green while something
+service** names one and who may use it (chosen devices to start with, everyone or nobody). It can also be a device on your network, such as a printer or a NAS, at its address and port: a private IP address only (`192.168.x`, `10.x`, `172.16` to `172.31`, `169.254.x` or IPv6 `fc00::/7`), never a name, so DNS cannot redirect it. Members reach it through this computer, and the device sees this computer's address, not theirs, so reserve its address on your router; the trash icon stops offering it (with Undo, which brings its rule back too). They are served whenever Noscat is connected; each row says who may use it, and its shield icon opens the Access page's Services tab. The ring around a service's icon is green while something
 listens on its port and amber while nothing does (members would get an
 error page).
 
@@ -165,7 +165,7 @@ online and grey while it is offline. A web service has **Copy address** and
 **Open**, which opens it in the browser at an address like
 `http://grafana.home-server.localhost:7080` (Noscat serves those addresses on
 this computer while it is connected; the browser sends `*.localhost` here by
-itself). A TCP service (SSH, a database) has **Forward**.
+itself). A TCP service (SSH, a database) has **Forward**. A device's services on its network show as "on its network"; they open the same way, and members on Noscat before 0.10.0 do not see them.
 
 A **port forward** makes a port on this computer reach one of a device's
 services, for programs other than a browser (`ssh -p 8022 localhost`, a

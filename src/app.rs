@@ -151,6 +151,7 @@ impl NoscatApp {
                                         name: f.service.clone().unwrap_or_default(),
                                         port: f.remote_port,
                                         kind: noscat_client::ServiceKind::Tcp,
+                                        host: None,
                                     };
                                     session.update(cx, |s, cx| s.add_service_forward(&f.peer, &service, f.local_port, cx));
                                     note.update(cx, |n, cx| n.dismiss(window, cx));
