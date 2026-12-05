@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use gpui_kit::gpui::{Context, WeakEntity};
-use noscat_client::{AccessAnswer, AccessGroup, AccessOutcome, AccessRule, AccessRules, Event};
+use noscat_client::{
+    AccessAnswer, AccessGroup, AccessOutcome, AccessRefusal, AccessRule, AccessRules, Event, OpenStream, ServiceAccess,
+};
 
 use super::Session;
 use crate::views::terminal::TerminalView;
@@ -66,16 +68,65 @@ pub struct ControlState {
     pub rules: BTreeMap<String, AccessRules>,
     /// Members with rules of their own.
     pub custom: BTreeSet<String>,
+    /// Blocked members (0.10.0).
+    pub blocked: BTreeSet<String>,
+    /// Who may use each of this computer's saved services (0.10.0).
+    pub service_rules: BTreeMap<String, ServiceAccess>,
+    /// What the rules refused, newest first (Activity).
+    pub refusals: Vec<AccessRefusal>,
+    /// Forwards and files members have open here (Activity).
+    pub open: Vec<OpenStream>,
+    /// The Access page's tab, and the device open on its Devices tab; other
+    /// pages set them to open Access at the right place.
+    pub page: AccessPage,
+    pub selected: Option<String>,
     /// The mesh's STUN servers.
     pub stun: Vec<String>,
 }
 
-/// What a rule reads as in a sentence ("Send allowed").
-pub fn rule_word(rule: AccessRule) -> &'static str {
+/// The Access page's tabs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AccessPage {
+    #[default]
+    Devices,
+    Services,
+    Activity,
+    Defaults,
+}
+
+impl AccessPage {
+    pub const ALL: [AccessPage; 4] = [
+        AccessPage::Devices,
+        AccessPage::Services,
+        AccessPage::Activity,
+        AccessPage::Defaults,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AccessPage::Devices => "Devices",
+            AccessPage::Services => "Services",
+            AccessPage::Activity => "Activity",
+            AccessPage::Defaults => "Defaults",
+        }
+    }
+}
+
+/// Who may use a service, in a few words ("Everyone", "Laptop and Phone").
+pub fn service_rule_words(rule: &ServiceAccess, name: impl Fn(&str) -> String) -> String {
     match rule {
-        AccessRule::Allow => "allowed",
-        AccessRule::Deny => "blocked",
-        AccessRule::Ask => "asks",
+        ServiceAccess::Everyone => "Everyone".into(),
+        ServiceAccess::Nobody => "Nobody".into(),
+        ServiceAccess::Chosen(v) if v.is_empty() => "Nobody chosen yet".into(),
+        ServiceAccess::Chosen(v) => {
+            let names: Vec<String> = v.iter().map(|n| name(n)).collect();
+            match names.as_slice() {
+                [one] => one.clone(),
+                [a, b] => format!("{a} and {b}"),
+                [a, rest @ ..] => format!("{a} and {} more", rest.len()),
+                [] => unreachable!(),
+            }
+        }
     }
 }
 
@@ -85,14 +136,6 @@ pub fn span(secs: u64) -> String {
         0..=59 => format!("{secs} s"),
         60..=3599 => format!("{} min", secs / 60),
         _ => format!("{} h", secs / 3600),
-    }
-}
-
-pub fn group_label(group: AccessGroup) -> &'static str {
-    match group {
-        AccessGroup::Send => "Send me things",
-        AccessGroup::Services => "Use my services",
-        AccessGroup::Control => "Control this computer",
     }
 }
 
@@ -127,25 +170,151 @@ impl Session {
         }
     }
 
-    /// Reload rules, STUN servers, hosted sessions and pending asks.
+    /// Reload rules, blocks, service rules, Activity and STUN servers.
     pub fn refresh_access(&mut self, cx: &mut Context<Self>) {
         let npubs: Vec<String> = self.roster.iter().map(|d| d.npub.clone()).filter(|n| Some(n) != self.my_npub.as_ref()).collect();
         self.on_client(
             cx,
             move |client| {
                 let defaults = client.access_defaults();
-                let rules: BTreeMap<String, AccessRules> =
-                    npubs.iter().filter_map(|n| client.access_of(n).ok().map(|r| (n.clone(), r))).collect();
-                let custom: BTreeSet<String> = client.access_devices().into_iter().map(|(n, _)| n).collect();
-                (defaults, rules, custom, client.mesh_stun())
+                let rules: BTreeMap<String, AccessRules> = npubs
+                    .iter()
+                    .filter_map(|n| client.access_of(n).ok().map(|r| (n.clone(), r)))
+                    .collect();
+                let custom: BTreeSet<String> = client
+                    .access_devices()
+                    .into_iter()
+                    .map(|(n, _)| n)
+                    .collect();
+                let blocked: BTreeSet<String> = client.blocked().into_iter().collect();
+                let services: BTreeMap<String, ServiceAccess> = client
+                    .services()
+                    .into_iter()
+                    .filter_map(|s| client.service_access(&s.name).ok().map(|r| (s.name, r)))
+                    .collect();
+                let activity = (client.access_refusals(), client.open_streams());
+                (
+                    defaults,
+                    rules,
+                    custom,
+                    blocked,
+                    services,
+                    activity,
+                    client.mesh_stun(),
+                )
             },
-            |s, (defaults, rules, custom, stun), _| {
+            |s, (defaults, rules, custom, blocked, services, (refusals, open), stun), _| {
                 s.control.defaults = Some(defaults);
                 s.control.rules = rules;
                 s.control.custom = custom;
+                s.control.blocked = blocked;
+                s.control.service_rules = services;
+                s.control.refusals = refusals;
+                s.control.open = open;
                 s.control.stun = stun;
             },
         );
+    }
+
+    /// Reload only Activity's lists (a refusal, a connection opened or
+    /// ended).
+    pub fn refresh_activity(&mut self, cx: &mut Context<Self>) {
+        self.on_client(
+            cx,
+            |c| (c.access_refusals(), c.open_streams()),
+            |s, (refusals, open), _| {
+                s.control.refusals = refusals;
+                s.control.open = open;
+            },
+        );
+    }
+
+    /// Open the Access page at `page`, on `device` for the Devices tab.
+    pub fn open_access(
+        &mut self,
+        page: AccessPage,
+        device: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.control.page = page;
+        if device.is_some() {
+            self.control.selected = device;
+        }
+        self.set_tab(crate::app::Tab::Access, cx);
+    }
+
+    /// Block or unblock a member; blocking ends what it has open here.
+    pub fn set_blocked(&mut self, member: String, blocked: bool, cx: &mut Context<Self>) {
+        self.on_client(
+            cx,
+            move |c| c.set_blocked(&member, blocked),
+            |s, done, cx| {
+                if let Err(e) = done {
+                    s.last_error = Some(format!("Couldn't change the block: {e}"));
+                }
+                s.refresh_access(cx);
+            },
+        );
+    }
+
+    /// Set who may use one of this computer's services.
+    pub fn set_service_access(
+        &mut self,
+        name: String,
+        access: ServiceAccess,
+        cx: &mut Context<Self>,
+    ) {
+        self.control
+            .service_rules
+            .insert(name.clone(), access.clone());
+        cx.notify();
+        self.on_client(
+            cx,
+            move |c| c.set_service_access(&name, &access),
+            |s, done, cx| {
+                if let Err(e) = done {
+                    s.last_error = Some(format!("Couldn't change who may use the service: {e}"));
+                }
+                s.refresh_access(cx);
+            },
+        );
+    }
+
+    /// Give or take one member's use of a service set to chosen devices.
+    pub fn choose_for_service(
+        &mut self,
+        name: String,
+        member: String,
+        chosen: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ServiceAccess::Chosen(mut v)) = self.control.service_rules.get(&name).cloned()
+        else {
+            return;
+        };
+        v.retain(|d| *d != member);
+        if chosen {
+            v.push(member);
+        }
+        self.set_service_access(name, ServiceAccess::Chosen(v), cx);
+    }
+
+    /// End a forward or file a member has open here.
+    pub fn disconnect_stream(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.control.open.retain(|o| o.id != id);
+        cx.notify();
+        self.on_client(
+            cx,
+            move |c| c.disconnect(id),
+            |s, _, cx| s.refresh_activity(cx),
+        );
+    }
+
+    /// Forget Activity's refusals.
+    pub fn clear_refusals(&mut self, cx: &mut Context<Self>) {
+        self.control.refusals.clear();
+        cx.notify();
+        self.on_client(cx, |c| c.clear_access_refusals(), |_, (), _| {});
     }
 
     /// Set a rule (`None` member: everyone without their own; `None`
@@ -299,7 +468,9 @@ impl Session {
                 if outcome == AccessOutcome::TimedOut {
                     self.toasts.push(super::Toast::Done("An access request expired unanswered.".into()));
                 }
+                self.refresh_activity(cx);
             }
+            Event::AccessRefused { .. } => self.refresh_activity(cx),
             Event::TerminalWaiting { peer } => {
                 for v in self.control.viewers.iter().filter(|v| v.peer == peer && v.session.is_none()) {
                     let _ = v.view.update(cx, |v, cx| v.waiting(cx));

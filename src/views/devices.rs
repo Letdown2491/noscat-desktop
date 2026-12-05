@@ -321,6 +321,31 @@ impl DevicesView {
             .children(terminal)
     }
 
+    /// Block a device, after saying what that does.
+    fn confirm_block(&mut self, npub: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        let name = session.read(cx).peer_name(npub);
+        let npub = npub.to_string();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let (session, npub) = (session.clone(), npub.clone());
+            alert
+                .title(format!("Block {name}?"))
+                .description(
+                    "It can no longer send this computer anything, use its services or open a terminal, \
+                     and what it has open here ends now. It stays in the mesh, and its rules are kept \
+                     for when you unblock it.",
+                )
+                .show_cancel(true)
+                .ok_text("Block")
+                .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
+                .on_ok(move |_, _, cx| {
+                    let npub = npub.clone();
+                    session.update(cx, |s, cx| s.set_blocked(npub, true, cx));
+                    true
+                })
+        });
+    }
+
     /// Open a terminal window on a member.
     fn open_terminal(&mut self, npub: &str, cx: &mut Context<Self>) {
         let name = self.session.read(cx).peer_name(npub);
@@ -567,6 +592,7 @@ impl Render for DevicesView {
                     let me = me.clone();
                     let npub = npub.clone();
                     let control = device.control;
+                    let blocked = self.session.read(cx).control.blocked.contains(&npub);
                     move |menu, _, _| {
                         let item = |label: &'static str, run: fn(&mut DevicesView, &str, &mut Window, &mut Context<DevicesView>)| {
                             let me = me.clone();
@@ -579,6 +605,23 @@ impl Render for DevicesView {
                             .item(item("Send a file...", |this, npub, _, cx| this.pick_and_send_file(npub, cx)))
                             .item(item("Share my clipboard...", |this, npub, _, cx| this.preview_clipboard(npub, cx)))
                             .when(control, |m| m.item(item("Open a terminal", |this, npub, _, cx| this.open_terminal(npub, cx))))
+                            .separator()
+                            .item(item("Access for this device", |this, npub, _, cx| {
+                                let npub = npub.to_string();
+                                this.session.update(cx, |s, cx| {
+                                    s.open_access(crate::state::control::AccessPage::Devices, Some(npub), cx);
+                                });
+                            }))
+                            .map(|m| {
+                                if blocked {
+                                    m.item(item("Unblock", |this, npub, _, cx| {
+                                        let npub = npub.to_string();
+                                        this.session.update(cx, |s, cx| s.set_blocked(npub, false, cx));
+                                    }))
+                                } else {
+                                    m.item(item("Block...", |this, npub, window, cx| this.confirm_block(npub, window, cx)))
+                                }
+                            })
                     }
                 });
             list = list.child(row);

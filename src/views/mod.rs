@@ -1,6 +1,7 @@
 //! The tab views. Each is an entity with local widget state (text inputs),
 //! holding `Entity<Session>` and re-rendering on session notifications.
 
+pub mod access;
 pub mod chat;
 pub mod devices;
 pub mod files;

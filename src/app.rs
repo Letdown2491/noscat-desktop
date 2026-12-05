@@ -25,12 +25,13 @@ use crate::views::chat::ChatView;
 use crate::views::devices::DevicesView;
 use crate::views::files::FilesView;
 use crate::views::join::JoinView;
+use crate::views::access::AccessView;
 use crate::views::services::ServicesView;
 use crate::views::settings::SettingsView;
 
-actions!(noscat, [ShowDevices, ShowChat, ShowFiles, ShowServices, ShowSettings, Dismiss]);
+actions!(noscat, [ShowDevices, ShowChat, ShowFiles, ShowServices, ShowAccess, ShowSettings, Dismiss]);
 
-/// Ctrl+1..5 switch tabs (the sidebar order); Escape closes what is open
+/// Ctrl+1..6 switch tabs (the sidebar order); Escape closes what is open
 /// (the conversation, an inline editor).
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
@@ -38,7 +39,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-2", ShowChat, None),
         KeyBinding::new("ctrl-3", ShowFiles, None),
         KeyBinding::new("ctrl-4", ShowServices, None),
-        KeyBinding::new("ctrl-5", ShowSettings, None),
+        KeyBinding::new("ctrl-5", ShowAccess, None),
+        KeyBinding::new("ctrl-6", ShowSettings, None),
         KeyBinding::new("escape", Dismiss, None),
     ]);
 }
@@ -49,11 +51,13 @@ pub enum Tab {
     Chat,
     Files,
     Services,
+    /// Who may do what to this computer (0.10.0).
+    Access,
     Settings,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 5] = [Tab::Devices, Tab::Chat, Tab::Files, Tab::Services, Tab::Settings];
+    pub const ALL: [Tab; 6] = [Tab::Devices, Tab::Chat, Tab::Files, Tab::Services, Tab::Access, Tab::Settings];
 
     fn label(self) -> &'static str {
         match self {
@@ -61,6 +65,7 @@ impl Tab {
             Tab::Chat => "Chat",
             Tab::Files => "Files",
             Tab::Services => "Services",
+            Tab::Access => "Access",
             Tab::Settings => "Settings",
         }
     }
@@ -71,6 +76,7 @@ impl Tab {
             Tab::Chat => IconName::MessageSquare,
             Tab::Files => IconName::FolderOpen,
             Tab::Services => IconName::Server,
+            Tab::Access => IconName::ShieldCheck,
             Tab::Settings => IconName::Settings,
         }
     }
@@ -84,6 +90,7 @@ pub struct NoscatApp {
     chat: Entity<ChatView>,
     files: Entity<FilesView>,
     services: Entity<ServicesView>,
+    access: Entity<AccessView>,
     settings: Entity<SettingsView>,
     /// A one-second tick runs while an ask or a hosted session shows.
     ticking: bool,
@@ -116,7 +123,7 @@ impl NoscatApp {
             for toast in toasts {
                 let note = match toast {
                     Toast::Done(text) => Notification::success(text),
-                    Toast::ServiceRemoved(service) => {
+                    Toast::ServiceRemoved(service, rule) => {
                         let session = session.clone();
                         // An action turns autohide off; Undo is a chance,
                         // not a question, so it goes by itself after 5 s.
@@ -124,8 +131,9 @@ impl NoscatApp {
                             let note = cx.entity();
                             let session = session.clone();
                             let service = service.clone();
+                            let rule = rule.clone();
                             Button::new("undo-remove").label("Undo").compact().on_click(move |_, window, cx| {
-                                session.update(cx, |s, cx| s.add_service(service.clone(), cx, |_, _| {}));
+                                session.update(cx, |s, cx| s.add_service(service.clone(), rule.clone(), cx, |_, _| {}));
                                 note.update(cx, |n, cx| n.dismiss(window, cx));
                             })
                         })
@@ -202,6 +210,7 @@ impl NoscatApp {
         let files = cx.new(|cx| FilesView::new(session.clone(), window, cx));
         let services = cx.new(|cx| ServicesView::new(session.clone(), window, cx));
         let settings = cx.new(|cx| SettingsView::new(session.clone(), window, cx));
+        let access = cx.new(|cx| AccessView::new(session.clone(), window, cx));
         Self {
             session,
             focus,
@@ -210,6 +219,7 @@ impl NoscatApp {
             chat,
             files,
             services,
+            access,
             settings,
             ticking: false,
         }
@@ -221,6 +231,7 @@ impl NoscatApp {
             Tab::Chat => self.chat.clone().into_any_element(),
             Tab::Files => self.files.clone().into_any_element(),
             Tab::Services => self.services.clone().into_any_element(),
+            Tab::Access => self.access.clone().into_any_element(),
             Tab::Settings => self.settings.clone().into_any_element(),
         }
     }
@@ -371,7 +382,7 @@ impl Render for NoscatApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Read everything the shell needs up front so the render body can
         // freely mutate state (the system-theme resync below does).
-        let (connected, error, error_action, active, unread, requests, theme_pref, starting, footer_name, reach) = {
+        let (connected, error, error_action, active, unread, requests, waiting, theme_pref, starting, footer_name, reach) = {
             let session = self.session.read(cx);
             (
                 // A restart (reachable toggled) keeps the tabs on
@@ -387,6 +398,7 @@ impl Render for NoscatApp {
                 session.tab,
                 session.unread.values().sum::<usize>(),
                 session.join_requests.len(),
+                session.control.asks.len(),
                 session.settings.theme,
                 session.starting,
                 // The footer names the mesh; before the first sync of a
@@ -550,6 +562,7 @@ impl Render for NoscatApp {
             let count = match tab {
                 Tab::Chat => unread,
                 Tab::Devices => requests,
+                Tab::Access => waiting,
                 _ => 0,
             };
             pages = pages.child(
@@ -656,6 +669,7 @@ impl Render for NoscatApp {
             .on_action(cx.listener(|this, _: &ShowChat, _, cx| this.go(Tab::Chat, cx)))
             .on_action(cx.listener(|this, _: &ShowFiles, _, cx| this.go(Tab::Files, cx)))
             .on_action(cx.listener(|this, _: &ShowServices, _, cx| this.go(Tab::Services, cx)))
+            .on_action(cx.listener(|this, _: &ShowAccess, _, cx| this.go(Tab::Access, cx)))
             .on_action(cx.listener(|this, _: &ShowSettings, _, cx| this.go(Tab::Settings, cx)))
             .on_action(cx.listener(|this, _: &Dismiss, _, cx| this.dismiss(cx)))
             .flex()

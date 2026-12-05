@@ -130,12 +130,7 @@ the top of the window (brought forward, or reopened from the tray) asks
 after a minute. While a device has a terminal open here, a strip names it
 with **End**, and the tray icon turns amber.
 
-Settings > **Access** decides who may do what to this computer: send it
-things (files, chat, clipboard), use its services, and control it
-(terminals; allow, ask or block). **Everyone** sets the rule for devices
-without their own; each device can have its own, and **Use the defaults**
-drops them. The rules stay on this computer; no other device sees them.
-Recent terminal sessions here are listed under them.
+The **Access** page (in the sidebar, with a badge while a request waits) decides who may do what to this computer, in four tabs. **Devices** lists the other devices with a summary each; choose one to set what it may do (send things, open a terminal, use services; allow, ask or block), which of this computer's services it may use, and **Block**, which refuses everything from it without removing it from the mesh and keeps its rules for when you unblock it. **Use the defaults** drops a device's own rules. **Services** sets who may use each service: everyone, chosen devices or nobody. **Activity** lists waiting requests, what is open now (with Disconnect or End) and what was refused in the last 7 days. **Defaults** sets the rules for devices without their own, and names the devices a change affects before making it. Allowing a terminal warns first: a device with one can do anything you can here. The rules stay on this computer; no other device sees them. Settings shows a one-line summary with **Open Access**, and a device's menu on the Devices page has **Access for this device** and **Block**.
 
 ## Presence
 
@@ -160,9 +155,7 @@ the removal completes when one next comes online.
 
 **This computer** lists the services this computer offers the mesh: a port
 on this computer with a name (`grafana` on port 3000), web or TCP. **Add
-service** names one; the trash icon stops offering it (with Undo). They are
-served whenever Noscat is connected, and **Access** in Settings decides who
-may connect. The ring around a service's icon is green while something
+service** names one and who may use it (chosen devices to start with, everyone or nobody); the trash icon stops offering it (with Undo, which brings its rule back too). They are served whenever Noscat is connected; each row says who may use it, and its shield icon opens the Access page's Services tab. The ring around a service's icon is green while something
 listens on its port and amber while nothing does (members would get an
 error page).
 
@@ -182,8 +175,7 @@ the running ones, with Copy address and Stop (with Undo).
 
 ## Keyboard
 
-Ctrl+1 to Ctrl+5 switch between Devices, Chat, Files, Services and
-Settings. Escape closes the open conversation, or the clipboard
+Ctrl+1 to Ctrl+6 switch between Devices, Chat, Files, Services, Access and Settings. Escape closes the open conversation, or the clipboard
 preview on the Devices page. Enter sends a message, saves the device name,
 starts a forward and requests a join.
 
@@ -217,7 +209,7 @@ Linux):
   `device/services.json` and `device/url-names.json` are encrypted with a
   key kept in the desktop keyring (GNOME Keyring, KWallet, KeePassXC);
   without a keyring they stay plain, and Settings says which.
-- `device/access.json`: Settings > Access, the rules for what each device
+- `device/access.json`: the Access page, the rules for what each device
   may do to this computer (encrypted like the identity when a keyring is
   there). `device/terminal.log`: when each device opened and ended a
   terminal here.

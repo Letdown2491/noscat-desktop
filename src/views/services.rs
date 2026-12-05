@@ -19,7 +19,7 @@ use gpui_kit::gpui::{
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_kit_assets::IconName;
-use noscat_client::{MeshService, Service, ServiceKind};
+use noscat_client::{MeshService, Service, ServiceAccess, ServiceKind};
 
 use crate::palette;
 use crate::state::{RunMode, Session};
@@ -29,6 +29,8 @@ struct AddForm {
     name: Entity<InputState>,
     port: Entity<InputState>,
     tcp: bool,
+    /// Who may use it: chosen devices (none yet) until the user picks.
+    access: ServiceAccess,
     error: Option<String>,
     busy: bool,
 }
@@ -72,7 +74,7 @@ impl ServicesView {
             .detach();
         }
         name.update(cx, |i, cx| i.focus(window, cx));
-        self.add = Some(AddForm { name, port, tcp: false, error: None, busy: false });
+        self.add = Some(AddForm { name, port, tcp: false, access: ServiceAccess::Chosen(Vec::new()), error: None, busy: false });
         cx.notify();
     }
 
@@ -97,12 +99,13 @@ impl ServicesView {
             return;
         };
         let kind = if form.tcp { ServiceKind::Tcp } else { ServiceKind::Web };
+        let access = form.access.clone();
         form.error = None;
         form.busy = true;
         cx.notify();
         let view = cx.entity().downgrade();
         self.session.update(cx, |s, cx| {
-            s.add_service(Service { name, port, kind }, cx, move |error, cx| {
+            s.add_service(Service { name, port, kind }, Some(access), cx, move |error, cx| {
                 let _ = view.update(cx, |v, cx| {
                     match error {
                         // Done: the form closes, the row appears.
@@ -350,6 +353,7 @@ impl ServicesView {
                         ),
                 )
                 .child(Label::new(preview).text_sm().text_color(theme.muted_foreground))
+                .child(self.access_choice(cx))
                 .children(form.error.clone().map(|e| Label::new(e).text_sm().text_color(palette::danger())))
                 .child(
                     div()
@@ -375,12 +379,100 @@ impl ServicesView {
         )
     }
 
+    /// The add form's "Who may use it": everyone, chosen devices (each
+    /// device a toggle) or nobody.
+    fn access_choice(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(form) = self.add.as_ref() else { return div().into_any_element() };
+        let theme = cx.theme().clone();
+        let session = self.session.read(cx);
+        let me = session.my_npub.clone();
+        let devices: Vec<(String, String)> =
+            session.roster.iter().filter(|d| Some(&d.npub) != me.as_ref()).map(|d| (d.npub.clone(), d.display_name())).collect();
+        let current = form.access.clone();
+        let pick = |id: &'static str, label: &'static str, to: ServiceAccess, cx: &mut Context<Self>| {
+            let on = std::mem::discriminant(&current) == std::mem::discriminant(&to);
+            Button::new(id).label(label).compact().ghost().selected(on).on_click(cx.listener(move |this, _, _, cx| {
+                if let Some(form) = this.add.as_mut() {
+                    // Switching back to chosen keeps nobody chosen.
+                    if std::mem::discriminant(&form.access) != std::mem::discriminant(&to) {
+                        form.access = to.clone();
+                    }
+                }
+                cx.notify();
+            }))
+        };
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(Label::new("Who may use it").text_xs().text_color(theme.muted_foreground))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .p(px(2.))
+                    .gap(px(2.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .w_auto()
+                    .child(pick("access-chosen", "Chosen devices", ServiceAccess::Chosen(Vec::new()), cx))
+                    .child(pick("access-everyone", "Everyone", ServiceAccess::Everyone, cx))
+                    .child(pick("access-nobody", "Nobody", ServiceAccess::Nobody, cx)),
+            );
+        if let ServiceAccess::Chosen(chosen) = &current {
+            let mut chips = div().flex().flex_row().flex_wrap().gap_1();
+            for (npub, name) in devices {
+                let on = chosen.contains(&npub);
+                chips = chips.child(
+                    Button::new(SharedString::from(format!("choose-{npub}")))
+                        .label(name)
+                        .icon(if on { IconName::Check } else { IconName::Plus })
+                        .compact()
+                        .ghost()
+                        .selected(on)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(ServiceAccess::Chosen(v)) = this.add.as_mut().map(|f| &mut f.access) {
+                                if v.contains(&npub) {
+                                    v.retain(|d| *d != npub);
+                                } else {
+                                    v.push(npub.clone());
+                                }
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            out = out.child(chips);
+            if chosen.is_empty() {
+                out = out.child(
+                    Label::new("Nobody can use it until you choose a device, here or later in Access.")
+                        .text_sm()
+                        .text_color(theme.muted_foreground),
+                );
+            }
+        } else if current == ServiceAccess::Everyone {
+            out = out.child(
+                Label::new("Every device in the mesh that may use services can open it.")
+                    .text_sm()
+                    .text_color(theme.muted_foreground),
+            );
+        }
+        out.into_any_element()
+    }
+
     fn own_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let session = self.session.read(cx);
         let (device, proxy) = (session.settings.device_name.clone(), session.proxy_port);
         let live = session.live_ports.clone();
         let services = session.services.clone();
+        let who: std::collections::BTreeMap<String, String> = session
+            .control
+            .service_rules
+            .iter()
+            .map(|(n, r)| (n.clone(), crate::state::control::service_rule_words(r, |p| session.peer_name(p))))
+            .collect();
         let mut out = Vec::new();
         for s in services {
             let web = s.kind == ServiceKind::Web;
@@ -403,7 +495,21 @@ impl ServicesView {
             } else {
                 State { color: palette::amber(), words: format!("Not running: nothing listens on port {}", s.port) }
             };
+            // Who may use it, in the detail line.
+            let detail = match who.get(&s.name) {
+                Some(w) => format!("{detail} · {w}"),
+                None => detail,
+            };
             let mut actions = div().flex().flex_row().items_center().gap_1();
+            actions = actions.child(
+                icon_button(format!("who-own-{}", s.name), IconName::ShieldCheck, "Who may use it").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.session.update(cx, |s, cx| {
+                            s.open_access(crate::state::control::AccessPage::Services, None, cx);
+                        });
+                    },
+                )),
+            );
             if web {
                 if let Some(u) = &url {
                     actions = actions.child(self.copy_button(format!("copy-own-{}", s.name), u, cx));

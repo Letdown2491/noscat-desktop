@@ -100,7 +100,7 @@ closes.
   actions live in the pages' own sections), the
   error strip (full text on hover, plus the `ErrorAction` that fixes it:
   Connect or Open Settings), the active tab's view, and the shortcuts
-  (Ctrl+1..5 tabs, Escape closes the conversation or the Devices
+  (Ctrl+1..6 tabs, Escape closes the conversation or the Devices
   editors). It drains `Session::toasts` into window notifications, all bottom
   right (set in `apply_theme`, 72 px up to clear the error strip and the
   chat input): `Toast::Done` confirms an instant action (clipboard shared,
@@ -171,10 +171,7 @@ closes.
   nowhere else, its local port starting as the service's, above 1024),
   `settings` (cards: This computer (name with Saved feedback, Show pairing
   code), Network (reachability, port, the mesh's STUN servers as a
-  comma-separated `ip:port` field, device keys), Access (Everyone, then each
-  member: a one-line summary and Edit, which opens Allow / Ask (control
-  only) / Block per group, plus Use the defaults for members with their
-  own rules; then recent terminal sessions here), Appearance, Storage
+  comma-separated `ip:port` field, device keys), Access (one summary line and Open Access), Appearance, Storage
   (folders with Open, paths shortened in the middle), Danger zone
   (Disconnect, Forget mesh)). The join view's offline screen shows
   "Connecting to {mesh}..." with a spinner while the client starts.
@@ -210,13 +207,13 @@ closes.
   the window. Dropping the view drops the `TerminalHandle`, which ends the
   session. Overlays: "Opening a terminal on X", "Waiting for X to
   approve", and the end text with Close.
+- `src/views/access.rs`: the Access page (0.10.0), tabs in `ControlState::page` (`AccessPage`): Devices (a list with a summary each; the chosen device, `ControlState::selected`, has its Block switch, its group rules with the rest greyed while blocked, and a checkbox per service read from the service's rule, editable only for chosen devices: a device's page never changes a service's rule), Services (Everyone, Chosen devices with a toggle per device, Nobody), Activity (waiting asks with their answers, open streams with Disconnect and hosted terminals with End, refusals with Open rules and Clear, ended terminal sessions) and Defaults (the group rules for devices without their own; a change that affects any device names them in a confirmation, and Allow for the terminal warns). `Session::open_access(page, device)` opens it from the Services rows, the Devices menu and Settings.
 - `src/state/control.rs`: `ControlState` on the session: terminal windows
   by session id (output or exit that beats the start result is held and
   replayed), access asks (`AccessRequest` raises the main window; the
   shell's strip answers with `answer_access`), hosted sessions (the shell's
   strip with End, `end_hosted`), refusals per member (the Devices button
-  dims), and the rules, custom set and STUN list for Settings
-  (`refresh_access`). `after_start` turns access prompts on: this app
+  dims), and the rules, custom set, blocks, service rules, refusals, open streams and STUN list (`refresh_access`; `refresh_activity` for the last two, on `AccessRefused` and an answered ask). `after_start` turns access prompts on: this app
   answers asks, so a member's control can ask instead of being refused.
   Every client call here runs on the background executor.
 

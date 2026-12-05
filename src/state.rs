@@ -924,6 +924,9 @@ impl Session {
     /// Switch tabs.
     pub fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
+        if tab == Tab::Access {
+            self.refresh_access(cx);
+        }
         // Back on a conversation that stayed open: it is read now.
         if tab == Tab::Chat {
             if let Some(peer) = &self.active_chat {
@@ -1379,6 +1382,7 @@ impl Session {
     pub fn add_service(
         &mut self,
         service: noscat_client::Service,
+        access: Option<noscat_client::ServiceAccess>,
         cx: &mut Context<Self>,
         done: impl FnOnce(Option<String>, &mut gpui_kit::gpui::App) + 'static,
     ) {
@@ -1388,12 +1392,14 @@ impl Session {
         };
         cx.spawn(async move |this, cx| {
             let name = service.name.clone();
-            let res = cx.background_executor().spawn(async move { client.add_service(service) }).await;
+            let res =
+                cx.background_executor().spawn(async move { client.add_service_with(service, access.as_ref()) }).await;
             let _ = this.update(cx, |s, cx| {
                 if res.is_ok() {
                     s.toasts.push(Toast::Done(format!("Members now see {name}")));
                 }
                 s.refresh_services(cx);
+                s.refresh_access(cx);
                 done(res.err().map(|e| s.scrub_npubs(&e.to_string())), cx);
                 cx.notify();
             });
@@ -1404,12 +1410,14 @@ impl Session {
     /// Stop offering a service; the toast offers Undo (adding it again).
     pub fn remove_service(&mut self, service: noscat_client::Service, cx: &mut Context<Self>) {
         let name = service.name.clone();
+        // Removing drops its rule; Undo puts it back with the service.
+        let rule = self.control.service_rules.get(&name).cloned();
         self.on_client(
             cx,
             move |c| c.remove_service(&name),
             |s, res, cx| {
                 match res {
-                    Ok(_) => s.toasts.push(Toast::ServiceRemoved(service)),
+                    Ok(_) => s.toasts.push(Toast::ServiceRemoved(service, rule)),
                     Err(e) => s.last_error = Some(format!("could not remove the service: {e}")),
                 }
                 s.refresh_services(cx);
@@ -1663,6 +1671,7 @@ impl Session {
             }
             Event::AccessRequest { .. }
             | Event::AccessResolved { .. }
+            | Event::AccessRefused { .. }
             | Event::TerminalWaiting { .. }
             | Event::TerminalOpened { .. }
             | Event::TerminalClosed { .. }
@@ -1934,7 +1943,7 @@ pub enum Toast {
     /// A send failed: stays until dismissed, with Try again.
     SendFailed { peer: String, name: String, path: PathBuf },
     /// A service was removed: Undo offers it again.
-    ServiceRemoved(noscat_client::Service),
+    ServiceRemoved(noscat_client::Service, Option<noscat_client::ServiceAccess>),
     /// The user stopped a forward: Undo starts it again.
     ForwardStopped(Forward),
 }

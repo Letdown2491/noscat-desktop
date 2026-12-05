@@ -24,7 +24,6 @@ use crate::app::Tab;
 use crate::palette;
 use crate::paths;
 use crate::state::{RunMode, Session};
-use noscat_client::{AccessGroup, AccessRule, AccessRules};
 
 /// How long "Saved" shows after a rename.
 const SAVED_FOR: Duration = Duration::from_secs(2);
@@ -42,14 +41,6 @@ pub struct SettingsView {
     stun_input: Entity<InputState>,
     /// The STUN list the input was last filled from.
     stun_seen: Option<Vec<String>>,
-    /// Whose access rules are open for editing: `Some(None)` is everyone.
-    access_open: Option<Option<String>>,
-}
-
-/// "Send allowed, services allowed, control asks".
-fn summary(r: &AccessRules) -> String {
-    let word = |rule| crate::state::control::rule_word(rule);
-    format!("Send {}, services {}, control {}", word(r.send), word(r.services), word(r.control))
 }
 
 /// "/var/home/me/.local/share/noscat-desktop" as
@@ -111,7 +102,6 @@ impl SettingsView {
             saved_at: None,
             stun_input,
             stun_seen: None,
-            access_open: None,
         }
     }
 
@@ -134,122 +124,33 @@ impl SettingsView {
         self.session.update(cx, |s, cx| s.set_mesh_stun(list, cx));
     }
 
-    /// One group's rule as a segmented control.
-    fn rule_picker(&self, who: Option<String>, group: AccessGroup, current: AccessRule, cx: &mut Context<Self>) -> Div {
-        let mut options = vec![(AccessRule::Allow, "Allow")];
-        if group == AccessGroup::Control {
-            options.push((AccessRule::Ask, "Ask"));
-        }
-        options.push((AccessRule::Deny, "Block"));
-        let key = who.clone().unwrap_or_else(|| "everyone".into());
-        div().flex().flex_row().gap_1().children(options.into_iter().map(|(rule, label)| {
-            let who = who.clone();
-            let b = Button::new(gpui_kit::gpui::SharedString::from(format!("rule-{key}-{}-{}", group.name(), rule.name())))
-                .label(label)
-                .compact();
-            let b = if rule == current { b.primary() } else { b.ghost() };
-            b.on_click(cx.listener(move |this, _, _, cx| {
-                let who = who.clone();
-                this.session.update(cx, |s, cx| s.set_access(who, group, Some(rule), cx));
-            }))
-        }))
-    }
-
-    /// The Access card: everyone, then each member, then recent sessions.
+    /// The Access card (0.10.0): one summary line and Open Access; the
+    /// rules themselves are on the Access page.
     fn access_card(&self, border: Hsla, surface: Hsla, muted: Hsla, cx: &mut Context<Self>) -> Div {
         let session = self.session.read(cx);
-        let defaults = session.control.defaults;
-        let me = session.my_npub.clone();
-        let members: Vec<(String, String, Option<AccessRules>, bool)> = session
-            .roster
-            .iter()
-            .filter(|d| Some(&d.npub) != me.as_ref())
-            .map(|d| {
-                (d.npub.clone(), d.display_name(), session.control.rules.get(&d.npub).copied(), session.control.custom.contains(&d.npub))
-            })
-            .collect();
-        let recent: Vec<(String, u64, u64)> = session
-            .control
-            .recent
-            .iter()
-            .map(|e| (session.peer_name(&e.peer), e.secs, e.ended.elapsed().as_secs()))
-            .collect();
         let connected = session.mode != RunMode::Stopped;
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if !connected || defaults.is_none() {
-            rows.push(
-                row("Access", Some("Connect to see and change who may do what here.".into()), div(), muted).into_any_element(),
-            );
-            return card("Access", rows, border, surface, muted);
+        let own = session.control.custom.len();
+        let blocked = session.control.blocked.len();
+        let waiting = session.control.asks.len();
+        let mut parts = Vec::new();
+        match own {
+            0 => parts.push("Every device follows the defaults".to_string()),
+            1 => parts.push("1 device with its own rules".to_string()),
+            n => parts.push(format!("{n} devices with their own rules")),
         }
-        let mut entries: Vec<(Option<String>, String, Option<AccessRules>, bool)> =
-            vec![(None, "Everyone".to_string(), defaults, false)];
-        entries.extend(members.into_iter().map(|(n, name, r, c)| (Some(n), name, r, c)));
-        for (who, name, rules, custom) in entries {
-            let Some(rules) = rules else { continue };
-            let open = self.access_open.as_ref() == Some(&who);
-            let detail = if who.is_none() {
-                format!("{}. Applies to devices without rules of their own.", summary(&rules))
-            } else if custom {
-                format!("{} (own rules)", summary(&rules))
-            } else {
-                summary(&rules)
-            };
-            let key = who.clone().unwrap_or_else(|| "everyone".into());
-            let toggle = Button::new(gpui_kit::gpui::SharedString::from(format!("access-edit-{key}")))
-                .label(if open { "Done" } else { "Edit" })
-                .compact()
-                .ghost()
-                .on_click(cx.listener({
-                    let who = who.clone();
-                    move |this, _, _, cx| {
-                        this.access_open = if this.access_open.as_ref() == Some(&who) { None } else { Some(who.clone()) };
-                        cx.notify();
-                    }
-                }));
-            let mut block = div().flex().flex_col().child(row(&name, Some(detail), toggle, muted));
-            if open {
-                let mut editor = div().flex().flex_col().gap_2().px_4().pb_3();
-                for group in AccessGroup::ALL {
-                    editor = editor.child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_3()
-                            .child(Label::new(crate::state::control::group_label(group)).text_sm().flex_1())
-                            .child(self.rule_picker(who.clone(), group, crate::state::control::rule_of(&rules, group), cx)),
-                    );
-                }
-                if let (Some(n), true) = (who.clone(), custom) {
-                    editor = editor.child(
-                        div().child(
-                            Button::new(gpui_kit::gpui::SharedString::from(format!("access-reset-{n}")))
-                                .label("Use the defaults")
-                                .compact()
-                                .ghost()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let n = n.clone();
-                                    this.session.update(cx, |s, cx| s.reset_access(n, cx));
-                                })),
-                        ),
-                    );
-                }
-                block = block.child(editor);
-            }
-            rows.push(block.into_any_element());
+        if blocked > 0 {
+            parts.push(format!("{blocked} blocked"));
         }
-        let recent_text = if recent.is_empty() {
-            "None since this app started.".to_string()
-        } else {
-            recent
-                .iter()
-                .map(|(who, secs, ago)| format!("{who}, {}, {} ago", crate::state::control::span(*secs), crate::state::control::span(*ago)))
-                .collect::<Vec<_>>()
-                .join("; ")
-        };
-        rows.push(row("Recent terminal sessions here", Some(recent_text), div(), muted).into_any_element());
-        card("Access", rows, border, surface, muted)
+        if waiting > 0 {
+            parts.push(format!("{waiting} waiting"));
+        }
+        let detail = if connected { parts.join(", ") } else { "Connect to see and change who may do what here.".to_string() };
+        let open = Button::new("settings-open-access").label("Open Access").compact().disabled(!connected).on_click(cx.listener(
+            |this, _, _, cx| {
+                this.session.update(cx, |s, cx| s.set_tab(Tab::Access, cx));
+            },
+        ));
+        card("Access", vec![row("Who may do what here", Some(detail), open, muted).into_any_element()], border, surface, muted)
     }
 
     fn save_name(&mut self, cx: &mut Context<Self>) {
