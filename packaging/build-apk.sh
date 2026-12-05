@@ -3,7 +3,7 @@
 # container (abuild refuses to run as root, so a builder user does it):
 #
 #   podman run --rm -v "$PWD:/srv:Z" -w /srv -e APK_SIGN_PRIVATE_KEY \
-#     docker.io/library/alpine:3.22 sh packaging/build-apk.sh 0.9.0
+#     docker.io/library/alpine:3.22 sh packaging/build-apk.sh 0.10.0
 #
 # The release workflow runs the same command. abuild downloads the tag's
 # source from GitHub, so the tag must already be pushed.
@@ -16,7 +16,7 @@
 # Output: packaging/apk/out/noscat-desktop-<version>-r0-x86_64.apk
 set -eu
 
-VERSION="${1:?usage: build-apk.sh <version>, such as 0.9.0}"
+VERSION="${1:?usage: build-apk.sh <version>, such as 0.10.0}"
 WORK=/home/builder/pkg/noscat-desktop
 OUT=/srv/packaging/apk/out
 KEYNAME=noscat-desktop

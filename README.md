@@ -20,7 +20,7 @@ no account and no root. With it you can:
   <img src="docs/services.png" width="49%" alt="The Services page before any are added: this computer's services with Add service, then the mesh's">
 </p>
 
-Status: early development. Version 0.9.0 runs Noscat 0.9.0.
+Status: early development. Version 0.10.0 runs Noscat 0.10.0.
 
 ## Install
 
@@ -232,7 +232,7 @@ Linux):
 
 Built with GPUI (through gpui-kit) in pure Rust. It embeds the
 `noscat-client` crate directly (from crates.io, with Noscat's patched
-`nvpn-fips-core` from its `v0.9.0` tag), so there is no protocol code
+`nvpn-fips-core` from its `v0.10.0` tag), so there is no protocol code
 here. [AGENTS.md](AGENTS.md) describes the code in detail.
 
 Plain cargo works wherever a Rust toolchain exists (on glibc Linux with the
