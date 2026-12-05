@@ -1232,7 +1232,7 @@ impl Render for ServicesView {
             .disabled(self.add.is_some())
             .on_click(cx.listener(|this, _, window, cx| this.open_add(window, cx)));
 
-        let mut body = div().flex().flex_col().w_full().max_w(px(760.)).px_6().pb_8();
+        let mut body = div().flex().flex_col().w_full().px_6().pb_8();
         body = body.child(section("THIS COMPUTER", Some(add_button.into_any_element()), muted)).children(add_form);
         if own.is_empty() {
             body = body.child(hint("Offer a port on this computer to the other devices by name.", theme.border, muted));

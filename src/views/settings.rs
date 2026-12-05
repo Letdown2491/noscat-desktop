@@ -486,15 +486,14 @@ impl Render for SettingsView {
             .id("settings-list")
             .overflow_y_scroll()
             .child(
-                // A readable column: settings stretched across a wide
-                // window read like a spreadsheet.
+                // The window's width, like every page.
                 div()
                     .flex()
                     .flex_col()
                     .gap_6()
                     .px_5()
                     .py_5()
-                    .max_w(px(640.))
+                    .w_full()
                     // Offline, Settings is reachable from the sidebar; give
                     // the way back to the connect screen.
                     .children(stopped.then(|| {
