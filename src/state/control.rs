@@ -14,7 +14,7 @@ use noscat_client::{
 use super::Session;
 use crate::views::terminal::TerminalView;
 
-/// How many ended sessions Settings lists.
+/// How many ended sessions Activity lists.
 const RECENT: usize = 5;
 
 /// A member asking to do something that asks first (control).
@@ -157,6 +157,11 @@ impl Session {
     /// The client stopped: its hosted sessions and asks went with it.
     pub(super) fn control_stopped(&mut self, cx: &mut Context<Self>) {
         self.control.asks.clear();
+        // The old client's streams (their ids start over with the next)
+        // and work it can no longer answer.
+        self.control.open.clear();
+        self.suggest.looking = false;
+        self.suggest.network.clear();
         // Terminal windows on members: their sessions were the old
         // client's, and the next one reuses the ids.
         for v in std::mem::take(&mut self.control.viewers) {

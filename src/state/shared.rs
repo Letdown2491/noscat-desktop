@@ -27,27 +27,46 @@ pub(super) fn rows(c: &noscat_client::Client) -> Vec<SharedRow> {
 }
 
 impl Session {
-    /// Save a shared name (new, or replacing one by that name). `done`
-    /// gets the error text for the form, `None` on success.
+    /// Save a shared name (new, or replacing one by that name); with
+    /// `renamed`, the old name goes once the new one is saved. `done`
+    /// gets the error text for the form, `None` on success, and is called
+    /// whatever happens, so the form never stays "Saving...".
     pub fn save_shared(
         &mut self,
         service: SharedService,
+        renamed: Option<String>,
         cx: &mut Context<Self>,
         done: impl FnOnce(Option<String>, &mut gpui_kit::gpui::App) + 'static,
     ) {
+        let Some(client) = self.client.clone() else {
+            done(Some("Connect first: shared names are saved by the running device".into()), cx);
+            return;
+        };
         let name = service.name.clone();
-        self.on_client(
-            cx,
-            move |c| c.set_shared_service(service).map(|()| rows(c)),
-            move |s, res, cx| match res {
-                Ok(rows) => {
-                    s.shared = rows;
-                    s.toasts.push(Toast::Done(format!("{name} is ready to open")));
-                    done(None, cx);
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    client.set_shared_service(service)?;
+                    if let Some(old) = renamed {
+                        client.remove_shared_service(&old)?;
+                    }
+                    Ok::<_, noscat_client::ClientError>(rows(&client))
+                })
+                .await;
+            let _ = this.update(cx, |s, cx| {
+                match res {
+                    Ok(rows) => {
+                        s.shared = rows;
+                        s.toasts.push(Toast::Done(format!("{name} is ready to open")));
+                        done(None, cx);
+                    }
+                    Err(e) => done(Some(s.scrub_npubs(&e.to_string())), cx),
                 }
-                Err(e) => done(Some(s.scrub_npubs(&e.to_string())), cx),
-            },
-        );
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Read the shared names again: which host serves each changes when
@@ -61,10 +80,15 @@ impl Session {
         self.on_client(
             cx,
             move |c| {
-                let _ = c.remove_shared_service(&name);
-                rows(c)
+                let res = c.remove_shared_service(&name).map(|_| ()).map_err(|e| e.to_string());
+                (res, rows(c))
             },
-            |s, rows, _| s.shared = rows,
+            |s, (res, rows), _| {
+                s.shared = rows;
+                if let Err(e) = res {
+                    s.last_error = Some(format!("Couldn't forget the shared name: {}", s.scrub_npubs(&e)));
+                }
+            },
         );
     }
 }

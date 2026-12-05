@@ -703,6 +703,14 @@ impl ServicesView {
             cx.notify();
             return;
         }
+        // Saving under a name another shared name has would replace it.
+        if form.editing.as_deref() != Some(name.as_str()) && self.session.read(cx).shared.iter().any(|r| r.service.name == name) {
+            let form = self.shared_form.as_mut().expect("checked above");
+            form.error = Some(format!("There is already a shared name {name}: change that one instead"));
+            cx.notify();
+            return;
+        }
+        let Some(form) = self.shared_form.as_mut() else { return };
         let service = SharedService { name: name.clone(), hosts: form.hosts.clone() };
         let renamed = form.editing.clone().filter(|old| *old != name);
         form.error = None;
@@ -711,14 +719,11 @@ impl ServicesView {
         let view = cx.entity().downgrade();
         self.session.update(cx, |s, cx| {
             // A renamed one is saved under its new name, then the old goes.
-            s.save_shared(service, cx, move |err, cx| {
+            s.save_shared(service, renamed, cx, move |err, cx| {
                 let ok = err.is_none();
                 let _ = view.update(cx, |this, cx| {
                     if ok {
                         this.shared_form = None;
-                        if let Some(old) = renamed {
-                            this.session.update(cx, |s, cx| s.remove_shared(old, cx));
-                        }
                     } else if let Some(form) = this.shared_form.as_mut() {
                         form.error = err;
                         form.busy = false;
@@ -834,6 +839,16 @@ impl ServicesView {
         let port = self.session.read(cx).proxy_port.unwrap_or(7080);
         let preview = format!("Opens at {}.shared.localhost:{port}", if name.is_empty() { "name" } else { &name });
         let mut picks = div().flex().flex_col().gap_1();
+        // Hosts saved earlier that no member offers now stay listed, so
+        // they can be taken out and the numbering adds up.
+        let session = self.session.read(cx);
+        let gone: Vec<(SharedHost, String)> = form
+            .hosts
+            .iter()
+            .filter(|h| !candidates.iter().any(|(c, _)| c == *h))
+            .map(|h| (h.clone(), format!("{} on {} (not offered now)", h.service, session.peer_name(&h.npub))))
+            .collect();
+        let candidates: Vec<(SharedHost, String)> = candidates.iter().cloned().chain(gone).collect();
         for (i, (h, words)) in candidates.iter().enumerate() {
             let at = form.hosts.iter().position(|x| x == h);
             let label = match at {
@@ -883,7 +898,9 @@ impl ServicesView {
             .child(picks)
             .child(
                 Label::new(
-                    "It stays with one device until that device cannot be reached, then moves to the next.                      The devices share no data, so moving may need a new sign-in, and each of them can receive                      the site's login cookies: choose only devices you trust with that login.",
+                    "It stays with one device until that device cannot be reached, then moves to the next. \
+                     The devices share no data, so moving may need a new sign-in, and each of them can receive \
+                     the site's login cookies: choose only devices you trust with that login.",
                 )
                 .text_sm()
                 .text_color(muted),

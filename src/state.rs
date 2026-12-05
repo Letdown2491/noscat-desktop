@@ -813,6 +813,11 @@ impl Session {
                         cx.notify();
                     }
                     s.refresh_presence(cx);
+                    // Activity's "Open now" changes as members come and
+                    // go; kept current while it shows.
+                    if s.tab == Tab::Access && s.control.page == crate::state::control::AccessPage::Activity && s.main_window.is_some() {
+                        s.refresh_activity(cx);
+                    }
                 }) else {
                     break;
                 };
@@ -1546,9 +1551,14 @@ impl Session {
         self.on_client(
             cx,
             |c| (crate::mesh::members_of(c), c.pairing_uri(), c.mesh_name(), c.in_mesh()),
-            |s, (members, uri, mesh_name, in_mesh), _| {
+            |s, (members, uri, mesh_name, in_mesh), cx| {
                 s.in_mesh = in_mesh;
                 s.apply_members(members);
+                // A device that joined has no rules here yet: without
+                // them its Access page would say "Loading..." for good.
+                if s.roster.iter().any(|d| Some(&d.npub) != s.my_npub.as_ref() && !s.control.rules.contains_key(&d.npub)) {
+                    s.refresh_access(cx);
+                }
                 s.pairing_uri = Some(uri);
                 // Kept in settings so the sidebar names the mesh offline.
                 if mesh_name.is_some() && mesh_name != s.settings.mesh_name {

@@ -323,27 +323,7 @@ impl DevicesView {
 
     /// Block a device, after saying what that does.
     fn confirm_block(&mut self, npub: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let session = self.session.clone();
-        let name = session.read(cx).peer_name(npub);
-        let npub = npub.to_string();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let (session, npub) = (session.clone(), npub.clone());
-            alert
-                .title(format!("Block {name}?"))
-                .description(
-                    "It can no longer send this computer anything, use its services or open a terminal, \
-                     and what it has open here ends now. It stays in the mesh, and its rules are kept \
-                     for when you unblock it.",
-                )
-                .show_cancel(true)
-                .ok_text("Block")
-                .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
-                .on_ok(move |_, _, cx| {
-                    let npub = npub.clone();
-                    session.update(cx, |s, cx| s.set_blocked(npub, true, cx));
-                    true
-                })
-        });
+        confirm_block(self.session.clone(), npub, window, cx);
     }
 
     /// Open a terminal window on a member.
@@ -647,4 +627,28 @@ impl Render for DevicesView {
 
         list.into_any_element()
     }
+}
+
+/// Ask before blocking a member (the Devices menu and the Access page).
+pub(crate) fn confirm_block(session: Entity<Session>, npub: &str, window: &mut Window, cx: &mut gpui_kit::gpui::App) {
+    let name = session.read(cx).peer_name(npub);
+    let npub = npub.to_string();
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (session, npub) = (session.clone(), npub.clone());
+        alert
+            .title(format!("Block {name}?"))
+            .description(
+                "It can no longer send this computer anything, use its services or open a terminal, \
+                 and what it has open here ends now. It stays in the mesh, and its rules are kept \
+                 for when you unblock it.",
+            )
+            .show_cancel(true)
+            .ok_text("Block")
+            .ok_variant(gpui_kit::component::button::ButtonVariant::Danger)
+            .on_ok(move |_, _, cx| {
+                let npub = npub.clone();
+                session.update(cx, |s, cx| s.set_blocked(npub, true, cx));
+                true
+            })
+    });
 }

@@ -418,9 +418,15 @@ impl AccessView {
                     "Refuse everything from this device without removing it from the mesh. Its rules below are kept for when you unblock it.",
                     muted,
                 )),
-                Switch::new("access-block").checked(blocked).on_click(cx.listener(move |this, on: &bool, _, cx| {
-                    let (npub, on) = (npub.clone(), *on);
-                    this.session.update(cx, |s, cx| s.set_blocked(npub, on, cx));
+                Switch::new("access-block").checked(blocked).on_click(cx.listener(move |this, on: &bool, window, cx| {
+                    // Blocking ends what is open: asked first, as in the
+                    // Devices menu. Unblocking needs no question.
+                    if *on {
+                        crate::views::devices::confirm_block(this.session.clone(), &npub, window, cx);
+                    } else {
+                        let npub = npub.clone();
+                        this.session.update(cx, |s, cx| s.set_blocked(npub, false, cx));
+                    }
                 })),
             )
             .into_any_element()],
@@ -724,6 +730,7 @@ impl AccessView {
                         r.count,
                         r.last_secs_ago,
                         s.control.blocked.contains(&r.peer),
+                        s.roster.iter().any(|d| d.npub == r.peer),
                     )
                 })
                 .collect();
@@ -853,7 +860,7 @@ impl AccessView {
 
         // Recently refused.
         let mut rows = Vec::new();
-        for (npub, who, group, service, count, ago, blocked) in &refusals {
+        for (npub, who, group, service, count, ago, blocked, member) in &refusals {
             let what = match (group, service) {
                 (_, Some(svc)) => svc.clone(),
                 (AccessGroup::Send, None) => "sending".into(),
@@ -867,7 +874,8 @@ impl AccessView {
             };
             let why = if *blocked { " Blocked." } else { "" };
             let npub = npub.clone();
-            let open_rules =
+            // A device no longer in the mesh has no rules to open.
+            let open_rules = member.then(|| {
                 Button::new(SharedString::from(format!("refusal-rules-{npub}-{what}")))
                     .label("Open rules")
                     .compact()
@@ -877,13 +885,14 @@ impl AccessView {
                         this.session.update(cx, |s, cx| {
                             s.open_access(AccessPage::Devices, Some(npub), cx)
                         });
-                    }));
+                    }))
+            });
             rows.push(
                 crate::ui::row(
                     None,
                     Label::new(format!("{who}, {what}, refused {times}")),
                     Some(muted_line(format!("Last {} ago.{why}", span(*ago)), muted)),
-                    open_rules,
+                    div().children(open_rules),
                 )
                 .into_any_element(),
             );
