@@ -293,15 +293,25 @@ impl Session {
         chosen: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(ServiceAccess::Chosen(mut v)) = self.control.service_rules.get(&name).cloned()
-        else {
-            return;
-        };
-        v.retain(|d| *d != member);
-        if chosen {
-            v.push(member);
+        // Shown at once; the client (choose_service_device, the merge the
+        // CLI's expose allow and deny use too) has the last word.
+        if let Some(ServiceAccess::Chosen(v)) = self.control.service_rules.get_mut(&name) {
+            v.retain(|d| *d != member);
+            if chosen {
+                v.push(member.clone());
+            }
+            cx.notify();
         }
-        self.set_service_access(name, ServiceAccess::Chosen(v), cx);
+        self.on_client(
+            cx,
+            move |c| c.choose_service_device(&name, &member, chosen),
+            |s, done, cx| {
+                if let Err(e) = done {
+                    s.last_error = Some(format!("Couldn't change who may use the service: {e}"));
+                }
+                s.refresh_access(cx);
+            },
+        );
     }
 
     /// End a forward or file a member has open here.

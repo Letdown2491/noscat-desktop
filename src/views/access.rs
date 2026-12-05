@@ -500,10 +500,7 @@ impl AccessView {
                     this.session
                         .update(cx, |s, cx| s.choose_for_service(name, npub, on, cx));
                 }));
-            let detail = match svc.kind {
-                ServiceKind::Web => format!("Web, port {}. {note}", svc.port),
-                ServiceKind::Tcp => format!("TCP, port {}. {note}", svc.port),
-            };
+            let detail = format!("{}. {note}", kind_detail(&svc));
             let change = (!editable).then(|| {
                 Button::new(SharedString::from(format!(
                     "access-svc-change-{}",
@@ -582,41 +579,24 @@ impl AccessView {
                 .get(&svc.name)
                 .cloned()
                 .unwrap_or(ServiceAccess::Everyone);
-            let pick = |label: &'static str, to: ServiceAccess, cx: &mut Context<Self>| {
-                let on = std::mem::discriminant(&rule) == std::mem::discriminant(&to);
-                let name = svc.name.clone();
-                Button::new(SharedString::from(format!("svc-rule-{}-{label}", svc.name)))
-                    .label(label)
-                    .compact()
-                    .ghost()
-                    .selected(on)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !on {
-                            let (name, to) = (name.clone(), to.clone());
-                            this.session
-                                .update(cx, |s, cx| s.set_service_access(name, to, cx));
-                        }
-                    }))
-            };
-            let picker = div()
-                .flex()
-                .flex_row()
-                .p(px(2.))
-                .gap(px(2.))
-                .rounded(px(6.))
-                .border_1()
-                .border_color(theme.border)
-                .child(pick("Everyone", ServiceAccess::Everyone, cx))
-                .child(pick(
-                    "Chosen devices",
-                    ServiceAccess::Chosen(Vec::new()),
-                    cx,
-                ))
-                .child(pick("Nobody", ServiceAccess::Nobody, cx));
-            let detail = match svc.kind {
-                ServiceKind::Web => format!("Web, port {}", svc.port),
-                ServiceKind::Tcp => format!("TCP, port {}", svc.port),
-            };
+            let (session_a, session_b) = (self.session.clone(), self.session.clone());
+            let (name_a, name_b) = (svc.name.clone(), svc.name.clone());
+            let (picker, chips) = crate::ui::service_access_picker(
+                &format!("svc-{}", svc.name),
+                &rule,
+                &devices,
+                false,
+                theme.border,
+                move |to, cx| {
+                    let name = name_a.clone();
+                    session_a.update(cx, |s, cx| s.set_service_access(name, to, cx));
+                },
+                move |npub, on, cx| {
+                    let name = name_b.clone();
+                    session_b.update(cx, |s, cx| s.choose_for_service(name, npub, on, cx));
+                },
+            );
+            let detail = kind_detail(&svc);
             let icon = if svc.kind == ServiceKind::Web {
                 IconName::Globe
             } else {
@@ -636,32 +616,12 @@ impl AccessView {
                 )
                 .into_any_element(),
             ];
-            if let ServiceAccess::Chosen(chosen) = &rule {
-                let mut chips = div().flex().flex_row().flex_wrap().gap_1().px_4().pb_3();
+            if let Some(mut chips) = chips {
+                chips = chips.px_4().pb_3();
                 if devices.is_empty() {
                     chips = chips.child(muted_line("No other devices yet.", muted));
                 }
-                for (npub, name) in &devices {
-                    let on = chosen.contains(npub);
-                    let (svc_name, npub) = (svc.name.clone(), npub.clone());
-                    chips = chips.child(
-                        Button::new(SharedString::from(format!(
-                            "svc-choose-{}-{npub}",
-                            svc.name
-                        )))
-                        .label(name.clone())
-                        .icon(if on { IconName::Check } else { IconName::Plus })
-                        .compact()
-                        .ghost()
-                        .selected(on)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let (svc_name, npub) = (svc_name.clone(), npub.clone());
-                            this.session
-                                .update(cx, |s, cx| s.choose_for_service(svc_name, npub, !on, cx));
-                        })),
-                    );
-                }
-                if chosen.is_empty() && !devices.is_empty() {
+                if matches!(&rule, ServiceAccess::Chosen(c) if c.is_empty()) && !devices.is_empty() {
                     chips = chips.child(muted_line(
                         "Nobody chosen yet, so nobody can use it.",
                         muted,
@@ -1022,20 +982,17 @@ impl AccessView {
 
 /// A device's initial on its own colour.
 fn avatar(id: &str, name: &str) -> impl IntoElement {
-    let initial = name
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().to_string())
-        .unwrap_or_else(|| "?".into());
-    div()
-        .flex_shrink_0()
-        .rounded_full()
-        .size(px(32.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(palette::avatar(id))
-        .child(Label::new(initial).text_color(palette::on_color()))
+    crate::ui::initial_circle(id, name, 32.)
+}
+
+/// "Web, port 3000" or "TCP, port 22": a saved service as Access lists it.
+fn kind_detail(svc: &noscat_client::Service) -> String {
+    match (svc.host, svc.kind) {
+        (Some(ip), ServiceKind::Web) => format!("Web, {ip} on the network"),
+        (Some(ip), ServiceKind::Tcp) => format!("TCP, {ip} on the network"),
+        (None, ServiceKind::Web) => format!("Web, port {}", svc.port),
+        (None, ServiceKind::Tcp) => format!("TCP, port {}", svc.port),
+    }
 }
 
 impl Render for AccessView {

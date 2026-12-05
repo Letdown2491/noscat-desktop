@@ -496,60 +496,40 @@ impl ServicesView {
         let devices: Vec<(String, String)> =
             session.roster.iter().filter(|d| Some(&d.npub) != me.as_ref()).map(|d| (d.npub.clone(), d.display_name())).collect();
         let current = form.access.clone();
-        let pick = |id: &'static str, label: &'static str, to: ServiceAccess, cx: &mut Context<Self>| {
-            let on = std::mem::discriminant(&current) == std::mem::discriminant(&to);
-            Button::new(id).label(label).compact().ghost().selected(on).on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(form) = this.add.as_mut() {
-                    // Switching back to chosen keeps nobody chosen.
-                    if std::mem::discriminant(&form.access) != std::mem::discriminant(&to) {
-                        form.access = to.clone();
+        let (view_a, view_b) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let (picker, chips) = crate::ui::service_access_picker(
+            "access",
+            &current,
+            &devices,
+            true,
+            theme.border,
+            move |to, cx| {
+                let _ = view_a.update(cx, |this, cx| {
+                    if let Some(form) = this.add.as_mut() {
+                        form.access = to;
                     }
-                }
-                cx.notify();
-            }))
-        };
+                    cx.notify();
+                });
+            },
+            move |npub, on, cx| {
+                let _ = view_b.update(cx, |this, cx| {
+                    if let Some(ServiceAccess::Chosen(v)) = this.add.as_mut().map(|f| &mut f.access) {
+                        v.retain(|d| *d != npub);
+                        if on {
+                            v.push(npub);
+                        }
+                    }
+                    cx.notify();
+                });
+            },
+        );
         let mut out = div()
             .flex()
             .flex_col()
             .gap_2()
             .child(Label::new("Who may use it").text_xs().text_color(theme.muted_foreground))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .p(px(2.))
-                    .gap(px(2.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .w_auto()
-                    .child(pick("access-chosen", "Chosen devices", ServiceAccess::Chosen(Vec::new()), cx))
-                    .child(pick("access-everyone", "Everyone", ServiceAccess::Everyone, cx))
-                    .child(pick("access-nobody", "Nobody", ServiceAccess::Nobody, cx)),
-            );
-        if let ServiceAccess::Chosen(chosen) = &current {
-            let mut chips = div().flex().flex_row().flex_wrap().gap_1();
-            for (npub, name) in devices {
-                let on = chosen.contains(&npub);
-                chips = chips.child(
-                    Button::new(SharedString::from(format!("choose-{npub}")))
-                        .label(name)
-                        .icon(if on { IconName::Check } else { IconName::Plus })
-                        .compact()
-                        .ghost()
-                        .selected(on)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(ServiceAccess::Chosen(v)) = this.add.as_mut().map(|f| &mut f.access) {
-                                if v.contains(&npub) {
-                                    v.retain(|d| *d != npub);
-                                } else {
-                                    v.push(npub.clone());
-                                }
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
+            .child(picker.w_auto());
+        if let (ServiceAccess::Chosen(chosen), Some(chips)) = (&current, chips) {
             out = out.child(chips);
             if chosen.is_empty() {
                 out = out.child(

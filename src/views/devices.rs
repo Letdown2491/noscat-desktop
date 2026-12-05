@@ -34,24 +34,10 @@ const UNREACHABLE_HELP: &str = "Online but unreachable. Fix: Settings > Reachabl
 /// The device avatar: its initial on its own color, with the presence dot
 /// pinned to the edge.
 pub fn avatar(id: &str, name: &str, dot: Presence, ring: gpui_kit::gpui::Hsla) -> impl IntoElement {
-    let initial = name
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().to_string())
-        .unwrap_or_else(|| "?".to_string());
     div()
         .relative()
         .flex_shrink_0()
-        .child(
-            div()
-                .rounded_full()
-                .size(px(36.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(palette::avatar(id))
-                .child(Label::new(initial).text_color(palette::on_color())),
-        )
+        .child(crate::ui::initial_circle(id, name, 36.))
         .child(
             div()
                 .absolute()
