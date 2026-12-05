@@ -167,6 +167,10 @@ online and grey while it is offline. A web service has **Copy address** and
 this computer while it is connected; the browser sends `*.localhost` here by
 itself). A TCP service (SSH, a database) has **Forward**. A device's services on its network show as "on its network"; they open the same way, and members on Noscat before 0.10.0 do not see them.
 
+**Suggested** lists programs on this computer that could be shared, named by program or port (PostgreSQL, a Vite dev server, "Unknown service on port 8123"). **Share...** opens Add service filled in, for chosen devices; nothing is shared until you add it. **Not now** hides one until Noscat restarts, and **Don't ask again** for good. Noscat reads the system's list of listening ports and never contacts one; its own ports, the Docker API and debugging ports are never suggested, and services that often have no login (Redis, MongoDB, Ollama) carry a warning. **Show system services** adds the rest, and **Look on the network** adds what devices on your network announce, such as printers, to offer as services on the network. While Noscat is open, a dev server that starts is offered once.
+
+**Shared names** give one name to a web app several devices run, such as a photo library on two servers: `http://photos.shared.localhost:7080` opens the first device that answers, chosen in order in **New shared name**, and stays with it until it cannot be reached, then moves to the next and stays there. The devices share no data, so moving may need a new sign-in, and each of them can receive the site's login cookies: choose only devices you trust with that login. The name stays on this computer.
+
 A **port forward** makes a port on this computer reach one of a device's
 services, for programs other than a browser (`ssh -p 8022 localhost`, a
 database client): start one with a service's **Forward**; the port starts
