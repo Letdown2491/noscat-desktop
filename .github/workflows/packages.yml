@@ -43,7 +43,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Stage the released x11 binary
         run: |
           mkdir -p staging dist
@@ -74,7 +74,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # Through podman rather than a container job: the runner's actions
       # need glibc, which Alpine lacks. The image is alpine:3.22 by digest.
       # The packaging folder is read-only to both containers, so the build

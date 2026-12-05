@@ -27,14 +27,16 @@ jobs:
     # 22.04: the oldest supported glibc, so the binary runs on most distros.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch: the toolchain is named below
+        with:
+          toolchain: stable
       - name: Install the build dependencies
         run: |
           sudo apt-get update || true # a broken third-party source (packages.microsoft.com, 403) must not stop the job
           sudo apt-get install -y pkg-config libfontconfig-dev libfreetype-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev \
-            libvulkan-dev libdbus-1-dev libclang-dev
+            libvulkan-dev
       - name: Build (release)
         run: cargo build --release --locked ${{ matrix.features }}
       - name: Size
@@ -54,7 +56,9 @@ jobs:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch: the toolchain is named below
+        with:
+          toolchain: stable
       - name: Build (release)
         run: cargo build --release --locked

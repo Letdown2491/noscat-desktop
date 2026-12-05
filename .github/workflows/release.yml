@@ -27,14 +27,16 @@ jobs:
             bin: noscat-desktop-x11
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch: the toolchain is named below
+        with:
+          toolchain: stable
       - name: Install the build dependencies
         run: |
           sudo apt-get update || true # a broken third-party source (packages.microsoft.com, 403) must not stop the job
           sudo apt-get install -y pkg-config libfontconfig-dev libfreetype-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev \
-            libvulkan-dev libdbus-1-dev libclang-dev
+            libvulkan-dev
       - name: Build (release)
         run: cargo build --release --locked ${{ matrix.features }}
       - name: Package
@@ -43,7 +45,7 @@ jobs:
           cp target/release/noscat-desktop "staging/${{ matrix.bin }}"
           cp README.md LICENSE assets/noscat-desktop.desktop assets/noscat.svg staging/
           tar -czf "dist/${{ matrix.bin }}-$GITHUB_REF_NAME-x86_64-linux.tar.gz" -C staging .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.variant }}
           path: dist/*
@@ -54,12 +56,12 @@ jobs:
     needs: linux
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
       - name: Attach both binaries to the release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: dist/*
           generate_release_notes: true
