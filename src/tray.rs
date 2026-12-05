@@ -1,6 +1,7 @@
 //! System tray over StatusNotifierItem (ksni), on Linux and the BSDs: the
 //! node keeps running when the window closes, like the Android foreground
-//! service. The tray menu reopens the window or quits the app. Elsewhere
+//! service. A click on the icon reopens the window, and its menu reopens
+//! it or quits the app. Elsewhere
 //! (`tray_none.rs`) there is no tray yet, and closing the window quits.
 
 use std::sync::OnceLock;
@@ -53,6 +54,12 @@ impl ksni::Tray for NoscatTray {
 
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip { title: self.title(), ..Default::default() }
+    }
+
+    /// A left click on the icon brings the window back, as in most
+    /// trays; the right click opens the menu (Show, Quit).
+    fn activate(&mut self, _x: i32, _y: i32) {
+        let _ = self.tx.send_blocking(Command::Show);
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
