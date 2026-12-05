@@ -10,6 +10,7 @@
 
 
 pub mod control;
+pub mod suggest;
 mod store;
 
 use std::collections::BTreeMap;
@@ -503,6 +504,8 @@ pub struct Session {
     pub connected_at: Option<std::time::Instant>,
     /// Terminals, access rules and the asks waiting on the user (0.6).
     pub control: control::ControlState,
+    /// Suggested services (0.10.0).
+    pub suggest: suggest::SuggestState,
     /// The main window (terminal windows are separate), so an access
     /// request can bring it forward.
     pub main_window: Option<gpui_kit::gpui::AnyWindowHandle>,
@@ -577,6 +580,7 @@ impl Session {
             restarting: false,
             connected_at: None,
             control: control::ControlState::default(),
+            suggest: suggest::SuggestState::default(),
             main_window: None,
             in_mesh: false,
             generation: 0,
@@ -630,6 +634,7 @@ impl Session {
         session.spawn_sync_timer(cx);
         session.spawn_network_watch(cx);
         session.spawn_port_watch(cx);
+        session.spawn_dev_watch(cx);
         session.spawn_presence_timer(cx);
         session.spawn_saver(cx);
         // Whatever the saver has not written yet goes out on quit.
@@ -759,17 +764,21 @@ impl Session {
                     next = std::time::Instant::now();
                 }
                 was_shown = shown;
-                if shown && !ports.is_empty() && std::time::Instant::now() >= next {
-                    let live = cx.background_executor().spawn(async move { listening(&ports) }).await;
-                    let _ = this.update(cx, |s, cx| {
-                        if s.live_ports == live {
-                            wait = (wait * 2).min(PORT_WATCH_SLOW);
-                        } else {
-                            wait = PORT_WATCH_FAST;
-                            s.live_ports = live;
-                            cx.notify();
-                        }
-                    });
+                if shown && std::time::Instant::now() >= next {
+                    if !ports.is_empty() {
+                        let live = cx.background_executor().spawn(async move { listening(&ports) }).await;
+                        let _ = this.update(cx, |s, cx| {
+                            if s.live_ports == live {
+                                wait = (wait * 2).min(PORT_WATCH_SLOW);
+                            } else {
+                                wait = PORT_WATCH_FAST;
+                                s.live_ports = live;
+                                cx.notify();
+                            }
+                        });
+                    }
+                    // Suggested services follow on the same beat.
+                    let _ = this.update(cx, |s, cx| s.refresh_suggestions(cx));
                     next = std::time::Instant::now() + wait;
                 }
                 cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
@@ -1949,6 +1958,8 @@ pub enum Toast {
     ServiceRemoved(noscat_client::Service, Option<noscat_client::ServiceAccess>),
     /// The user stopped a forward: Undo starts it again.
     ForwardStopped(Forward),
+    /// A dev server started while the app is open: Share offers it.
+    DevServer(noscat_client::Suggestion),
 }
 
 /// What fixes an error, offered next to it in the shell's error strip.

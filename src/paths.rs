@@ -85,6 +85,10 @@ pub struct Settings {
     /// sidebar can name the mesh offline and at startup.
     #[serde(default)]
     pub mesh_name: Option<String>,
+    /// Suggested services the user asked not to be offered again (0.10.0):
+    /// "port program", or "address:port" for a device on the network.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub never_suggest: Vec<String>,
 }
 
 impl Default for Settings {
@@ -94,6 +98,7 @@ impl Default for Settings {
             theme: ThemePref::System,
             reachable: false,
             mesh_name: None,
+            never_suggest: Vec::new(),
         }
     }
 }

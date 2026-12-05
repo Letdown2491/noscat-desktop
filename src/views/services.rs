@@ -19,7 +19,7 @@ use gpui_kit::gpui::{
     IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_kit_assets::IconName;
-use noscat_client::{MeshService, Service, ServiceAccess, ServiceKind};
+use noscat_client::{MeshService, Service, ServiceAccess, ServiceKind, Suggestion};
 
 use crate::palette;
 use crate::state::{RunMode, Session};
@@ -64,12 +64,26 @@ impl ServicesView {
 
     /// Open the Add service form (the page header's button).
     pub fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.add.is_some() {
+        self.open_add_with(None, window, cx);
+    }
+
+    /// Open the Add service form, filled in from a suggestion (Share).
+    fn open_add_with(&mut self, from: Option<Suggestion>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.add.is_some() && from.is_none() {
             return;
         }
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. grafana"));
-        let port = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 3000"));
-        let address = cx.new(|cx| InputState::new(window, cx).placeholder("e.g. 192.168.1.50"));
+        let input = |v: Option<String>, placeholder: &'static str, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let i = InputState::new(window, cx).placeholder(placeholder);
+                match v {
+                    Some(v) => i.default_value(v),
+                    None => i,
+                }
+            })
+        };
+        let name = input(from.as_ref().map(|s| s.name.clone()), "e.g. grafana", window, cx);
+        let port = input(from.as_ref().map(|s| s.port.to_string()), "e.g. 3000", window, cx);
+        let address = input(from.as_ref().and_then(|s| s.host).map(|h| h.to_string()), "e.g. 192.168.1.50", window, cx);
         for input in [&name, &port, &address] {
             cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| match ev {
                 InputEvent::PressEnter { .. } => this.add_service(cx),
@@ -83,8 +97,8 @@ impl ServicesView {
         self.add = Some(AddForm {
             name,
             port,
-            tcp: false,
-            lan: false,
+            tcp: from.as_ref().is_some_and(|s| s.kind == ServiceKind::Tcp),
+            lan: from.as_ref().is_some_and(|s| s.host.is_some()),
             address,
             access: ServiceAccess::Chosen(Vec::new()),
             error: None,
@@ -634,6 +648,110 @@ impl ServicesView {
         out
     }
 
+    /// Suggested services (0.10.0): what this computer listens on, and
+    /// after Look on the network, what devices there announce. Share opens
+    /// the Add form filled in, for chosen devices; nothing is offered to
+    /// anyone before that.
+    fn suggested_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme().clone();
+        let muted = theme.muted_foreground;
+        let session = self.session.read(cx);
+        if session.mode == RunMode::Stopped {
+            return Vec::new();
+        }
+        let (all, looking) = (session.suggest.all, session.suggest.looking);
+        let list: Vec<Suggestion> = session
+            .suggest
+            .here
+            .iter()
+            .chain(session.suggest.network.iter())
+            .filter(|s| !session.suggestion_hidden(s))
+            .cloned()
+            .collect();
+        let mut rows = Vec::new();
+        for (i, sug) in list.into_iter().enumerate() {
+            let place = match sug.host {
+                Some(ip) => format!("{} on the network", std::net::SocketAddr::new(ip, sug.port)),
+                None => format!("port {}", sug.port),
+            };
+            let (detail, color) = match &sug.warning {
+                Some(w) => (format!("{place} · {w}"), palette::amber()),
+                None => (place, muted),
+            };
+            let (a, b, c) = (sug.clone(), sug.clone(), sug.clone());
+            let actions = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .child(Button::new(SharedString::from(format!("share-sug-{i}"))).label("Share...").compact().on_click(
+                    cx.listener(move |this, _, window, cx| this.open_add_with(Some(a.clone()), window, cx)),
+                ))
+                .child(
+                    Button::new(SharedString::from(format!("never-sug-{i}")))
+                        .label("Don't ask again")
+                        .ghost()
+                        .compact()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let b = b.clone();
+                            this.session.update(cx, |s, cx| s.dismiss_suggestion(&b, true, cx));
+                        })),
+                )
+                .child(icon_button(format!("later-sug-{i}"), IconName::X, "Not now").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let c = c.clone();
+                        this.session.update(cx, |s, cx| s.dismiss_suggestion(&c, false, cx));
+                    },
+                )));
+            rows.push(
+                row(
+                    format!("sug-{i}"),
+                    kind_icon(sug.kind),
+                    State { color: theme.border, words: "Not shared".into() },
+                    sug.title.clone(),
+                    detail,
+                    color,
+                    false,
+                    actions.into_any_element(),
+                    muted,
+                )
+                .into_any_element(),
+            );
+        }
+        let buttons = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_1()
+            .child(
+                Button::new("sug-all")
+                    .label(if all { "Hide system services" } else { "Show system services" })
+                    .ghost()
+                    .compact()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.session.update(cx, |s, cx| s.set_suggest_all(!all, cx));
+                    })),
+            )
+            .child(
+                Button::new("sug-network")
+                    .icon(IconName::Globe)
+                    .label(if looking { "Looking..." } else { "Look on the network" })
+                    .compact()
+                    .disabled(looking)
+                    .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |s, cx| s.look_on_network(cx)))),
+            );
+        let mut out = vec![section("SUGGESTED", Some(buttons.into_any_element()), muted).into_any_element()];
+        if rows.is_empty() {
+            out.push(
+                hint("Programs on this computer that could be shared show here. Nothing is shared until you choose.", theme.border, muted)
+                    .into_any_element(),
+            );
+        } else {
+            out.push(card(rows, theme.border).into_any_element());
+        }
+        out
+    }
+
     /// One card per member that offers services: its name and presence
     /// on top, then its services.
     fn mesh_cards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -830,9 +948,14 @@ impl ServicesView {
 }
 
 impl Render for ServicesView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Share, from a suggestion here or a dev server's offer.
+        if let Some(from) = self.session.update(cx, |s, _| s.suggest.share.take()) {
+            self.open_add_with(Some(from), window, cx);
+        }
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
+        let suggested = self.suggested_rows(cx);
         let add_form = self.add_form(cx);
         let own = self.own_rows(cx);
         let mesh = self.mesh_cards(cx);
@@ -853,6 +976,7 @@ impl Render for ServicesView {
         } else {
             body = body.child(card(own, theme.border));
         }
+        body = body.children(suggested);
         body = body.child(section("IN THE MESH", None, muted));
         if mesh.is_empty() {
             body = body.child(hint("Services other devices offer show here, ready to open or forward.", theme.border, muted));

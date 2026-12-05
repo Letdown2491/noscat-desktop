@@ -159,6 +159,23 @@ impl NoscatApp {
                             })
                             .autohide(true)
                     }
+                    // A dev server started while the app is open: one
+                    // offer, gone by itself; nothing is shared until the
+                    // user goes through the Add service form.
+                    Toast::DevServer(found) => {
+                        let session = session.clone();
+                        Notification::info(format!("{} started on port {}", found.title, found.port))
+                            .action(move |_, _, cx| {
+                                let note = cx.entity();
+                                let session = session.clone();
+                                let found = found.clone();
+                                Button::new("share-dev").label("Share...").compact().on_click(move |_, window, cx| {
+                                    session.update(cx, |s, cx| s.share_suggestion(found.clone(), cx));
+                                    note.update(cx, |n, cx| n.dismiss(window, cx));
+                                })
+                            })
+                            .autohide(true)
+                    }
                     // A failed send waits for the user: Try again sends
                     // the same file (the receiver resumes what it has).
                     Toast::SendFailed { peer, name, path } => {
