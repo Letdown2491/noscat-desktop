@@ -142,7 +142,7 @@ closes.
   the mesh directory, or run the device for the call (one device per
   directory; `Client::start` locks it). Call from the background executor
   only.
-- `src/state/relays.rs`: how the mesh's devices find each other (0.11.0): `RelayState`, the texts for the Relays row and for a reachable computer's state ("not confirmed yet" until `Member.reached`), the setup steps with this computer's addresses, and turning the old relays off. Read again on every `Roster`. The switch to built-in relays happens by itself and shows no message (a decision, not an omission).
+- `src/state/relays.rs`: how the mesh's devices find each other (0.11.0): `RelayState`, the texts for the Relays row (before the switch), Old relays and STUN rows (after it, only while some are left) and for a reachable computer's state ("not confirmed yet" until `Member.reached`), the setup steps with this computer's addresses, and turning the old relays off. Read again on every `Roster`. The switch to built-in relays happens by itself and shows no message (a decision, not an omission).
 - `src/paths.rs`: XDG data locations (device dir `device/` with the
   identity, `members.json`, settings, inbox) and load/store helpers.
 - `src/views/`: `join` (step 1 paste the inviting device's pairing code or
@@ -170,15 +170,15 @@ closes.
   shown only while any run: a forward starts from a service's Forward,
   nowhere else, its local port starting as the service's, above 1024),
   `settings` (cards: This computer (name with Saved feedback, Show pairing
-  code), Network (reachability, port, the mesh's STUN servers as a
-  comma-separated `ip:port` field, device keys), Access (one summary line and Open Access), Appearance, Storage
+  code), Network (reachability, port, device keys, and only with something to act on the relays and the mesh's STUN servers as a
+  comma-separated `ip:port` field), Access (one summary line and Open Access), Appearance, Storage
   (folders with Open, paths shortened in the middle), Danger zone
   (Disconnect, Forget mesh)). The join view's offline screen shows
   "Connecting to {mesh}..." with a spinner while the client starts.
   Forget is `Session::forget`: `mesh::leave` (30 s; with no member online
   it forgets locally and the next member online completes the removal),
   drop the client, `mesh::wipe` once `Client::running` is gone. If
-  leaving fails, nothing is deleted.
+  leaving fails, nothing is deleted and the button becomes Forget anyway (`forget_failed`), which deletes without leaving.
 - `scripts/run.sh`: runs the built binary in the dev image, for hosts
   missing a runtime library: Wayland socket, session bus, GPU, fonts, host
   networking, and the real data dir and Downloads. The default (Wayland

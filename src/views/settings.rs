@@ -23,7 +23,7 @@ use gpui_kit_assets::IconName;
 use crate::app::Tab;
 use crate::palette;
 use crate::paths;
-use crate::state::relays::{reach_text, relay_text, setup_text, stun_text};
+use crate::state::relays::{old_relays_text, reach_text, relay_text, setup_text, stun_text};
 use crate::state::{RunMode, Session};
 
 /// How long "Saved" shows after a rename.
@@ -191,20 +191,26 @@ impl SettingsView {
 
     fn confirm_forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.clone();
+        // After a failed try: the other devices may be gone for good.
+        let anyway = session.read(cx).forget_failed;
         window.open_alert_dialog(cx, move |alert, _, _| {
             let session = session.clone();
             alert
-                .title("Forget this mesh?")
-                .description(
+                .title(if anyway { "Forget without telling the others?" } else { "Forget this mesh?" })
+                .description(if anyway {
+                    "The other members keep listing this computer until you remove it on one of them. \
+                     Its identity, chats and mesh data here are deleted. Received files stay. To come \
+                     back, join again as a new device."
+                } else {
                     "The other members are asked to remove this computer, then its identity, \
                      chats and mesh data here are deleted. Received files stay. To come back, \
-                     join again as a new device.",
-                )
+                     join again as a new device."
+                })
                 .show_cancel(true)
                 .ok_text("Forget mesh")
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, _, cx| {
-                    session.update(cx, |s, cx| s.forget(cx));
+                    session.update(cx, |s, cx| s.forget(anyway, cx));
                     true
                 })
         });
@@ -239,6 +245,7 @@ impl Render for SettingsView {
         let session = self.session.read(cx);
         let connected = session.mode != RunMode::Stopped;
         let forgetting = session.forgetting;
+        let forget_failed = session.forget_failed;
         let stopped = session.mode == RunMode::Stopped;
 
         // This computer: its name, and the code that lets a device join.
@@ -305,28 +312,28 @@ impl Render for SettingsView {
         // Network: reachability (setup behind a disclosure), the port, and
         // how the device keys are kept.
         let name = |npub: &str| session.peer_name(npub);
-        let relay_rows: Vec<AnyElement> = match &session.relays.status {
-            Some(s) if session.in_mesh && connected => {
+        let relays = session.relays.status.as_ref().filter(|_| session.in_mesh && connected);
+        let relay_rows: Vec<AnyElement> = match relays {
+            Some(s) if !s.built_in => {
                 let (value, what) = relay_text(s, session.roster.len(), name);
-                let mut rows =
-                    vec![row("Relays", Some(what), Label::new(value).text_sm().text_color(muted), muted).into_any_element()];
-                if s.built_in && !s.outside.is_empty() {
-                    rows.push(
-                        row(
-                            "Old relays",
-                            Some("Asked only when no other device answers.".into()),
-                            Button::new("drop-relays")
-                                .label("Stop using them...")
-                                .compact()
-                                .on_click(cx.listener(|this, _, window, cx| this.confirm_drop_relays(window, cx))),
-                            muted,
-                        )
-                        .into_any_element(),
-                    );
-                }
-                rows
+                vec![row("Relays", Some(what), Label::new(value).text_sm().text_color(muted), muted).into_any_element()]
             }
-            _ => Vec::new(),
+            Some(s) => old_relays_text(s)
+                .map(|what| {
+                    row(
+                        "Old relays",
+                        Some(what.into()),
+                        Button::new("drop-relays")
+                            .label("Stop using them...")
+                            .compact()
+                            .on_click(cx.listener(|this, _, window, cx| this.confirm_drop_relays(window, cx))),
+                        muted,
+                    )
+                    .into_any_element()
+                })
+                .into_iter()
+                .collect(),
+            None => Vec::new(),
         };
         let reachable_on = session.settings.reachable;
         let mut reach_row = div().flex().flex_col().child(row(
@@ -400,7 +407,8 @@ impl Render for SettingsView {
             Label::new(keys).text_sm().text_color(muted),
             muted,
         );
-        let stun_row = div()
+        let stun_set = self.stun_seen.as_ref().is_some_and(|l| !l.is_empty());
+        let stun_row = relays.and_then(|s| stun_text(s, stun_set)).map(|what| div()
             .flex()
             .flex_col()
             .gap_2()
@@ -422,18 +430,11 @@ impl Render for SettingsView {
                             .on_click(cx.listener(|this, _, _, cx| this.save_stun(cx))),
                     ),
             )
-            .child(
-                Label::new(stun_text(session.relays.status.as_ref().is_some_and(|s| s.built_in)))
-                .text_sm()
-                .text_color(muted),
-            );
+            .child(Label::new(what).text_sm().text_color(muted)));
         let mut network_rows = relay_rows;
-        network_rows.extend([
-            reach_row.into_any_element(),
-            port_row.into_any_element(),
-            stun_row.into_any_element(),
-            keys_row.into_any_element(),
-        ]);
+        network_rows.extend([reach_row.into_any_element(), port_row.into_any_element()]);
+        network_rows.extend(stun_row.map(IntoElement::into_any_element));
+        network_rows.push(keys_row.into_any_element());
         let network = card(
             "Network",
             network_rows,
@@ -516,7 +517,13 @@ impl Render for SettingsView {
                 // Works while stopped too: leaving runs the device just for
                 // that.
                 Button::new("forget")
-                    .label(if forgetting { "Leaving..." } else { "Forget mesh..." })
+                    .label(if forgetting {
+                        "Leaving..."
+                    } else if forget_failed {
+                        "Forget anyway..."
+                    } else {
+                        "Forget mesh..."
+                    })
                     .danger()
                     .compact()
                     .disabled(forgetting)

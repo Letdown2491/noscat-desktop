@@ -501,6 +501,9 @@ pub struct Session {
     pub focus_name: bool,
     /// A forget (leave, then wipe the device) is running.
     pub forgetting: bool,
+    /// The last try to forget could not leave: the next one may go ahead
+    /// without telling the other members.
+    pub forget_failed: bool,
     /// A start is running in the background; blocks
     /// duplicate starts.
     pub starting: bool,
@@ -588,6 +591,7 @@ impl Session {
             toasts: Vec::new(),
             focus_name: false,
             forgetting: false,
+            forget_failed: false,
             starting: false,
             restarting: false,
             connected_at: None,
@@ -1043,12 +1047,15 @@ impl Session {
     /// Leave the mesh for good: the other members remove this device, then
     /// the device directory (identity and mesh state) and the cached roster
     /// are deleted, so joining again starts as a new device. Received files
-    /// stay. If leaving fails (no relay reachable), nothing is deleted.
-    pub fn forget(&mut self, cx: &mut Context<Self>) {
+    /// stay. If leaving fails (no relay reachable), nothing is deleted, and
+    /// `anyway` deletes without leaving: the members left still list this
+    /// computer until one removes it.
+    pub fn forget(&mut self, anyway: bool, cx: &mut Context<Self>) {
         if self.forgetting {
             return;
         }
         self.forgetting = true;
+        self.forget_failed = false;
         cx.notify();
         let dir = paths::mesh_dir();
         cx.spawn(async move |this, cx| {
@@ -1056,14 +1063,15 @@ impl Session {
                 .background_executor()
                 .spawn({
                     let dir = dir.clone();
-                    async move { crate::mesh::leave(&dir, 30) }
+                    async move { if anyway { Ok(()) } else { crate::mesh::leave(&dir, 30) } }
                 })
                 .await;
             if let Err(e) = left {
                 let _ = this.update(cx, |s, cx| {
                     s.forgetting = false;
+                    s.forget_failed = true;
                     s.last_error = Some(format!(
-                        "Could not leave the mesh ({e}). Nothing was deleted; try again when online."
+                        "Could not leave the mesh ({e}). Nothing was deleted. Try again when another device is online, or forget it anyway."
                     ));
                     cx.notify();
                 });

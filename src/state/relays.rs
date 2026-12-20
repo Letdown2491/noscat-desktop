@@ -26,17 +26,9 @@ fn list(names: &[String]) -> String {
     }
 }
 
-/// Settings' Relays row: its value and what it means. `name` turns an npub
-/// into a name.
+/// Settings' Relays row while the mesh has not switched: its value and what
+/// it waits for. `name` turns an npub into a name.
 pub fn relay_text(s: &RelayStatus, members: usize, name: impl Fn(&str) -> String) -> (String, String) {
-    if s.built_in {
-        let what = if s.last_resort {
-            "No other device answers. Asking the relays this mesh had before."
-        } else {
-            "Every device in this mesh is a relay, so it needs no other."
-        };
-        return ("Built in".into(), what.into());
-    }
     let value = match s.outside.len() {
         0 => "None".into(),
         1 => "1 relay".to_string(),
@@ -53,6 +45,16 @@ pub fn relay_text(s: &RelayStatus, members: usize, name: impl Fn(&str) -> String
         "The devices are taking over as relays.".into()
     };
     (value, what)
+}
+
+/// Settings' Old relays row: only after the switch, and only while the mesh
+/// still has some. A mesh without has nothing to say about relays.
+pub fn old_relays_text(s: &RelayStatus) -> Option<&'static str> {
+    (s.built_in && !s.outside.is_empty()).then_some(if s.last_resort {
+        "No other device answers, so this computer is asking them."
+    } else {
+        "No longer needed: your devices do this themselves now. Asked only when no other device answers."
+    })
 }
 
 /// Under the "Reachable from the internet" switch: how this computer is
@@ -95,12 +97,13 @@ pub fn setup_text(address: Option<&OwnAddress>) -> String {
     }
 }
 
-/// Settings' STUN row: what an empty list means depends on the relays.
-pub fn stun_text(built_in: bool) -> &'static str {
-    if built_in {
-        "How the mesh's devices learn their public address, as ip:port, separated by commas. Shared with every member. You can leave it empty: they ask the devices the internet can reach."
+/// Settings' STUN row. After the switch the devices ask each other, so it
+/// shows only while servers are set, to take them out.
+pub fn stun_text(s: &RelayStatus, set: bool) -> Option<&'static str> {
+    if !s.built_in {
+        Some("How the mesh's devices learn their public address, as ip:port, separated by commas. Shared with every member. Empty: public servers, or none in a private mesh.")
     } else {
-        "How the mesh's devices learn their public address, as ip:port, separated by commas. Shared with every member. Empty: public servers, or none in a private mesh."
+        set.then_some("No longer needed: your devices tell each other their public address. Clear the field and save to stop using these.")
     }
 }
 
@@ -169,8 +172,21 @@ mod tests {
         assert!(what.ends_with("Waiting for A, B and C."), "{what}");
         s.waiting_for.clear();
         assert!(relay_text(&s, 4, name).1.contains("the internet can reach"));
+    }
+
+    #[test]
+    fn after_the_switch_only_what_is_left_over_shows() {
+        let mut s = RelayStatus { outside: vec!["wss://r".into()], ..Default::default() };
+        assert_eq!(old_relays_text(&s), None);
+        assert!(stun_text(&s, false).is_some());
         s.built_in = true;
-        assert_eq!(relay_text(&s, 4, name).0, "Built in");
+        assert!(old_relays_text(&s).unwrap().starts_with("No longer needed"));
+        s.last_resort = true;
+        assert!(old_relays_text(&s).unwrap().starts_with("No other device"));
+        assert!(stun_text(&s, true).is_some());
+        s.outside.clear();
+        assert_eq!(old_relays_text(&s), None);
+        assert_eq!(stun_text(&s, false), None);
     }
 
     #[test]

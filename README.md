@@ -75,7 +75,7 @@ For devices on different networks to connect, one member must be reachable from 
 
 ## Relays
 
-Since 0.11.0 the mesh's devices are its relays, so it needs no other server, and Settings > Relays says "Built in". A mesh made before 0.11.0 switches by itself once every device is updated and one that the internet can reach is confirmed; until then the same row says which devices it waits for. Keep your own noscat-relay running until it says "Built in". After that the old relays are asked only when no other device answers, and **Old relays** in the same place stops using them for good. A device on an older version cannot join any more: update it first.
+Since 0.11.0 the mesh's devices are its relays, so it needs no other server and there is nothing to set up. A mesh made before 0.11.0 switches by itself once every device is updated and one that the internet can reach is confirmed; until then Settings > Network says which devices it waits for. Keep your own noscat-relay running until **Old relays** there says it is no longer needed. From then on the old relays are asked only when no other device answers, and the same row stops using them for good. A device on an older version cannot join any more: update it first.
 
 ## Devices and chat
 
@@ -133,8 +133,7 @@ This computer, Network, Access, Appearance and Storage). **Disconnect**
 takes this computer offline but keeps it in the mesh; connect again from the
 start screen. **Forget mesh** (after a confirmation) asks the other
 members to remove it, then deletes its identity and mesh data here (received
-files stay); to come back, join again as a new device. If no member is online,
-the removal completes when one next comes online.
+files stay); to come back, join again as a new device. If no other device can be reached, nothing is deleted and the button becomes **Forget anyway**: the others then list this computer until you remove it on one of them.
 
 ## Services
 
