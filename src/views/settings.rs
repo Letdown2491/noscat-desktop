@@ -189,10 +189,10 @@ impl SettingsView {
         });
     }
 
-    fn confirm_forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// `anyway`: after a failed try, since the other devices may be gone for
+    /// good.
+    fn confirm_forget(&mut self, anyway: bool, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.clone();
-        // After a failed try: the other devices may be gone for good.
-        let anyway = session.read(cx).forget_failed;
         window.open_alert_dialog(cx, move |alert, _, _| {
             let session = session.clone();
             alert
@@ -375,6 +375,8 @@ impl Render for SettingsView {
                         .child(Label::new("How to set this up").text_sm())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.show_reach_help = !this.show_reach_help;
+                            // It may be on another network than last time.
+                            this.session.update(cx, |s, _| s.relays.address = None);
                             cx.notify();
                         })),
                 )
@@ -516,18 +518,26 @@ impl Render for SettingsView {
                 Some("Leave the mesh and delete this computer's identity and mesh data.".into()),
                 // Works while stopped too: leaving runs the device just for
                 // that.
-                Button::new("forget")
-                    .label(if forgetting {
-                        "Leaving..."
-                    } else if forget_failed {
-                        "Forget anyway..."
-                    } else {
-                        "Forget mesh..."
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_2()
+                    .when(forget_failed, |d| {
+                        d.child(
+                            Button::new("forget-anyway")
+                                .label("Forget anyway...")
+                                .compact()
+                                .on_click(cx.listener(|this, _, window, cx| this.confirm_forget(true, window, cx))),
+                        )
                     })
-                    .danger()
-                    .compact()
-                    .disabled(forgetting)
-                    .on_click(cx.listener(|this, _, window, cx| this.confirm_forget(window, cx))),
+                    .child(
+                        Button::new("forget")
+                            .label(if forgetting { "Leaving..." } else { "Forget mesh..." })
+                            .danger()
+                            .compact()
+                            .disabled(forgetting)
+                            .on_click(cx.listener(|this, _, window, cx| this.confirm_forget(false, window, cx))),
+                    ),
                 muted,
             )
             .into_any_element(),

@@ -501,8 +501,8 @@ pub struct Session {
     pub focus_name: bool,
     /// A forget (leave, then wipe the device) is running.
     pub forgetting: bool,
-    /// The last try to forget could not leave: the next one may go ahead
-    /// without telling the other members.
+    /// The last try to forget could not leave: Settings also offers to go
+    /// ahead without telling the other members.
     pub forget_failed: bool,
     /// A start is running in the background; blocks
     /// duplicate starts.
@@ -1736,6 +1736,7 @@ impl Session {
             }
             Event::MeshLeft => {
                 self.in_mesh = false;
+                self.forget_failed = false;
                 self.roster.clear();
                 self.persist_roster();
                 self.last_error = Some("This device is no longer in the mesh.".into());
@@ -2147,6 +2148,15 @@ mod tests {
         // An ack from someone with no conversation creates none.
         s.apply_event(Event::ChatDelivered { peer: me() });
         assert!(!s.conversations.contains_key(&me()));
+    }
+
+    /// A failed try in one mesh says nothing about the next one.
+    #[test]
+    fn leaving_the_mesh_takes_back_forget_anyway() {
+        let mut s = session();
+        s.forget_failed = true;
+        s.apply_event(Event::MeshLeft);
+        assert!(!s.forget_failed && !s.in_mesh);
     }
 
     /// An incoming message counts as unread and notifies unless its

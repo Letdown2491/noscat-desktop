@@ -175,10 +175,9 @@ closes.
   (folders with Open, paths shortened in the middle), Danger zone
   (Disconnect, Forget mesh)). The join view's offline screen shows
   "Connecting to {mesh}..." with a spinner while the client starts.
-  Forget is `Session::forget`: `mesh::leave` (30 s; with no member online
-  it forgets locally and the next member online completes the removal),
+  Forget is `Session::forget`: `mesh::leave` (30 s; with built-in relays it fails when no other member can be reached),
   drop the client, `mesh::wipe` once `Client::running` is gone. If
-  leaving fails, nothing is deleted and the button becomes Forget anyway (`forget_failed`), which deletes without leaving.
+  leaving fails, nothing is deleted and Settings also offers Forget anyway (`forget_failed`), which deletes without leaving.
 - `scripts/run.sh`: runs the built binary in the dev image, for hosts
   missing a runtime library: Wayland socket, session bus, GPU, fonts, host
   networking, and the real data dir and Downloads. The default (Wayland

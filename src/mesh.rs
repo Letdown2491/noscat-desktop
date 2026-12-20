@@ -94,9 +94,10 @@ pub fn join(dir: &Path, timeout_secs: u64, owner_npub: &str) -> Result<Vec<MeshM
 }
 
 /// Leave the mesh: ask the other members to remove this device and wait
-/// up to `timeout_secs` for one to do it. With no member online in time it
-/// forgets the mesh locally anyway; the request stays on the relays and the
-/// next member to come online completes it. A device that is in no mesh
+/// up to `timeout_secs` for one to do it. With built-in relays it fails when
+/// no other member can be reached. On outside relays it forgets the mesh
+/// locally anyway; the request stays there and the next member to come
+/// online completes it. A device that is in no mesh
 /// has nothing to leave.
 pub fn leave(dir: &Path, timeout_secs: u64) -> Result<()> {
     let res = with_device(dir, |c| match c.leave(Duration::from_secs(timeout_secs)) {
