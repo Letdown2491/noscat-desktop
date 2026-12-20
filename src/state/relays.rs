@@ -1,0 +1,197 @@
+//! How this mesh's devices find each other (0.11.0): the mesh's own
+//! devices are its relays, or it waits for that and uses the relays it
+//! had. Plus what Settings needs to help make this computer reachable.
+
+use gpui_kit::gpui::Context;
+use noscat_client::{OwnAddress, RelayStatus};
+
+use super::{DeviceEntry, Session, Toast};
+
+#[derive(Default)]
+pub struct RelayState {
+    /// `None` until the running client said.
+    pub status: Option<RelayStatus>,
+    /// Where this computer is, once someone opened the setup steps.
+    pub address: Option<OwnAddress>,
+    /// Looking for the address (a few seconds).
+    pub looking: bool,
+}
+
+/// "a", "a and b", "a, b and c".
+fn list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// Settings' Relays row: its value and what it means. `name` turns an npub
+/// into a name.
+pub fn relay_text(s: &RelayStatus, members: usize, name: impl Fn(&str) -> String) -> (String, String) {
+    if s.built_in {
+        let what = if s.last_resort {
+            "No other device answers. Asking the relays this mesh had before."
+        } else {
+            "Every device in this mesh is a relay, so it needs no other."
+        };
+        return ("Built in".into(), what.into());
+    }
+    let value = match s.outside.len() {
+        0 => "None".into(),
+        1 => "1 relay".to_string(),
+        n => format!("{n} relays"),
+    };
+    let waiting: Vec<String> = s.waiting_for.iter().map(|n| name(n)).collect();
+    let what = if !waiting.is_empty() {
+        format!("Devices take over as relays once all of them run Noscat 0.11 or newer. Waiting for {}.", list(&waiting))
+    } else if members < 2 {
+        "Devices take over as relays once this mesh has more than one.".into()
+    } else if !s.reached {
+        "Devices take over as relays once one that the internet can reach is confirmed.".into()
+    } else {
+        "The devices are taking over as relays.".into()
+    };
+    (value, what)
+}
+
+/// Under the "Reachable from the internet" switch: how this computer is
+/// doing, or whether the mesh needs it. `me` is this computer's npub.
+pub fn reach_text(on: bool, roster: &[DeviceEntry], me: Option<&str>, name: impl Fn(&str) -> String) -> String {
+    let mine = |d: &&DeviceEntry| Some(d.npub.as_str()) == me;
+    if on {
+        return if roster.iter().find(mine).is_some_and(|d| d.reached) {
+            "Confirmed: a device on another network got through to this computer.".into()
+        } else {
+            "Not confirmed yet. That takes another device on a different network, such as a phone on mobile data.".into()
+        };
+    }
+    let others: Vec<&DeviceEntry> = roster.iter().filter(|d| !mine(d) && d.reached).collect();
+    if others.is_empty() && roster.iter().any(|d| !mine(&d) && d.reachable) {
+        return "Lets devices on other networks find each other through this computer. Your mesh has one set up for this, but it isn't confirmed yet.".into();
+    }
+    match others.as_slice() {
+        [] => "Lets devices on other networks find each other through this computer. Your mesh has no such device yet.".into(),
+        [one] => format!(
+            "Lets devices on other networks find each other through this computer. Only {} does that now: with a second one, they stay connected while it is off.",
+            name(&one.npub)
+        ),
+        _ => "Lets devices on other networks find each other through this computer. Your mesh has enough of these.".into(),
+    }
+}
+
+/// The setup steps, with this computer's address when it is known.
+pub fn setup_text(address: Option<&OwnAddress>) -> String {
+    let keep = "Keep this computer running: devices elsewhere connect through it, using this connection's upload.";
+    match address {
+        Some(a) if a.direct => format!(
+            "This computer is directly on the internet, so there is no router to set up. If it has a firewall, allow UDP port {}. {keep}",
+            noscat_client::DEFAULT_LISTEN_PORT
+        ),
+        a => {
+            let to = a.and_then(|a| a.local).map_or("this computer".to_string(), |l| format!("this computer, {l}"));
+            format!("On your router, forward UDP port {} to {to}. {keep}", noscat_client::DEFAULT_LISTEN_PORT)
+        }
+    }
+}
+
+/// Settings' STUN row: what an empty list means depends on the relays.
+pub fn stun_text(built_in: bool) -> &'static str {
+    if built_in {
+        "How the mesh's devices learn their public address, as ip:port, separated by commas. Shared with every member. You can leave it empty: they ask the devices the internet can reach."
+    } else {
+        "How the mesh's devices learn their public address, as ip:port, separated by commas. Shared with every member. Empty: public servers, or none in a private mesh."
+    }
+}
+
+impl Session {
+    pub fn refresh_relays(&mut self, cx: &mut Context<Self>) {
+        self.on_client(cx, |c| c.relay_status(), |s, status, _| s.relays.status = Some(status));
+    }
+
+    /// Find this computer's addresses for the setup steps. It asks the
+    /// network, so only when someone opens them.
+    pub fn find_address(&mut self, cx: &mut Context<Self>) {
+        if self.relays.looking || self.client.is_none() {
+            return;
+        }
+        self.relays.looking = true;
+        self.on_client(
+            cx,
+            |c| c.own_address(),
+            |s, address, _| {
+                s.relays.looking = false;
+                s.relays.address = Some(address);
+            },
+        );
+    }
+
+    /// Forget the relays the mesh had before its devices took over.
+    pub fn drop_last_resort(&mut self, cx: &mut Context<Self>) {
+        self.on_client(
+            cx,
+            |c| c.set_mesh_relays(&[]),
+            |s, done, cx| {
+                match done {
+                    Ok(()) => s.toasts.push(Toast::Done("The old relays are no longer used.".into())),
+                    Err(e) => s.last_error = Some(format!("Couldn't stop using the old relays: {e}")),
+                }
+                s.refresh_relays(cx);
+            },
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(npub: &str, reachable: bool, reached: bool) -> DeviceEntry {
+        DeviceEntry {
+            npub: npub.into(),
+            name: None,
+            last_seen_secs: None,
+            synced_at_ms: 0,
+            reachable,
+            reached,
+            connected: false,
+            control: false,
+            state: Default::default(),
+        }
+    }
+
+    #[test]
+    fn the_relays_row_names_who_the_mesh_waits_for() {
+        let name = |n: &str| n.to_uppercase();
+        let mut s = RelayStatus { outside: vec!["wss://r".into()], waiting_for: vec!["a".into(), "b".into(), "c".into()], ..Default::default() };
+        let (value, what) = relay_text(&s, 4, name);
+        assert_eq!(value, "1 relay");
+        assert!(what.ends_with("Waiting for A, B and C."), "{what}");
+        s.waiting_for.clear();
+        assert!(relay_text(&s, 4, name).1.contains("the internet can reach"));
+        s.built_in = true;
+        assert_eq!(relay_text(&s, 4, name).0, "Built in");
+    }
+
+    #[test]
+    fn reachable_is_confirmed_only_by_another_device() {
+        let name = |n: &str| n.to_string();
+        let mut all = vec![device("me", true, false), device("server", true, true)];
+        assert!(reach_text(true, &all, Some("me"), name).starts_with("Not confirmed"));
+        all[0].reached = true;
+        assert!(reach_text(true, &all, Some("me"), name).starts_with("Confirmed"));
+        assert!(reach_text(false, &all, Some("me"), name).contains("Only server"));
+        all[1].reached = false;
+        assert!(reach_text(false, &all, Some("me"), name).contains("isn't confirmed yet"));
+        all.remove(1);
+        assert!(reach_text(false, &all, Some("me"), name).contains("no such device yet"));
+    }
+
+    #[test]
+    fn the_steps_name_this_computers_address() {
+        assert!(setup_text(None).contains("to this computer."));
+        let home = OwnAddress { public: None, direct: false, local: Some("192.168.1.5".parse().unwrap()) };
+        assert!(setup_text(Some(&home)).contains("41641 to this computer, 192.168.1.5."));
+        assert!(setup_text(Some(&OwnAddress { direct: true, ..home })).contains("no router"));
+    }
+}

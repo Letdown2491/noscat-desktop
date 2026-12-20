@@ -10,6 +10,7 @@
 
 
 pub mod control;
+pub mod relays;
 pub mod shared;
 pub mod suggest;
 mod store;
@@ -18,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
-use gpui_kit::gpui::{ClipboardItem, Context, WeakEntity};
+use gpui_kit::gpui::{Context, WeakEntity};
 use noscat_client::{Client, ClientConfig, Event, IdentitySource};
 
 use crate::app::Tab;
@@ -81,6 +82,9 @@ pub struct DeviceEntry {
     /// Reachable from the internet, per its latest advert.
     #[serde(default)]
     pub reachable: bool,
+    /// A member on another network got through to it. Live state only.
+    #[serde(skip)]
+    pub reached: bool,
     /// Data can reach it now (a direct link or a live connection). Live
     /// state only: never saved, false until the running device says so.
     #[serde(skip)]
@@ -320,9 +324,11 @@ pub fn short_id(npub: &str) -> String {
 #[derive(Debug, Clone)]
 pub struct JoinRequest {
     pub npub: String,
-    /// The name it gave; anyone can claim any name, so the Devices page
-    /// shows its short ID next to it to compare with the joining screen.
+    /// The name it gave, if any; anyone can claim any name, so the Devices
+    /// page shows the code next to it to compare with the joining screen.
     pub name: Option<String>,
+    /// The code the joining device shows.
+    pub code: String,
     /// Approve was clicked and the invite is going out.
     pub approving: bool,
     /// When it last asked: requests expire like the client's own window.
@@ -507,6 +513,8 @@ pub struct Session {
     pub connected_at: Option<std::time::Instant>,
     /// Terminals, access rules and the asks waiting on the user (0.6).
     pub control: control::ControlState,
+    /// The mesh's relays, and this computer's address (0.11.0).
+    pub relays: relays::RelayState,
     /// Suggested services (0.10.0).
     pub suggest: suggest::SuggestState,
     /// The main window (terminal windows are separate), so an access
@@ -585,6 +593,7 @@ impl Session {
             connected_at: None,
             control: control::ControlState::default(),
             suggest: suggest::SuggestState::default(),
+            relays: relays::RelayState::default(),
             main_window: None,
             in_mesh: false,
             generation: 0,
@@ -636,7 +645,6 @@ impl Session {
         session.in_mesh = !session.roster.is_empty() || session.locked.roster;
         session.sync_roster(cx);
         session.spawn_sync_timer(cx);
-        session.spawn_network_watch(cx);
         session.spawn_port_watch(cx);
         session.spawn_dev_watch(cx);
         session.spawn_presence_timer(cx);
@@ -709,35 +717,6 @@ impl Session {
                     .timer(std::time::Duration::from_secs(120))
                     .await;
                 let _ = this.update(cx, |s, cx| s.sync_roster(cx));
-            }
-        })
-        .detach();
-    }
-
-    /// Watch this machine's addresses (every 3 seconds, for the life of
-    /// the app) and tell the running client when they change: a network
-    /// switch (Wi-Fi to Ethernet or to a phone's hotspot, a VPN coming up).
-    /// Its paths and connections were made from the old addresses; without
-    /// this they take a minute or two to time out. The first look only
-    /// records the addresses.
-    fn spawn_network_watch(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            let mut last: Option<std::collections::BTreeSet<std::net::IpAddr>> = None;
-            loop {
-                let now = cx.background_executor().spawn(async { local_addresses() }).await;
-                if let Some(now) = now {
-                    if last.as_ref().is_some_and(|l| *l != now) {
-                        let _ = this.update(cx, |s, _| {
-                            if let Some(client) = &s.client {
-                                client.network_changed();
-                            }
-                        });
-                    }
-                    last = Some(now);
-                }
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(3))
-                    .await;
             }
         })
         .detach();
@@ -1034,6 +1013,7 @@ impl Session {
         }
         self.control_stopped(cx);
         self.pairing_uri = None;
+        self.relays = relays::RelayState::default();
         self.mode = RunMode::Stopped;
         self.listen_port = None;
         self.proxy_port = None;
@@ -1042,6 +1022,7 @@ impl Session {
         self.forwards.clear();
         for d in &mut self.roster {
             d.connected = false;
+            d.reached = false;
         }
         let now = now_ms();
         let mut ended = false;
@@ -1543,6 +1524,13 @@ impl Session {
         cx.notify();
     }
 
+    /// Read the pairing code to show it: the request of the device that
+    /// scans it then comes here.
+    pub fn open_pairing(&mut self, cx: &mut Context<Self>) {
+        self.pairing_uri = None;
+        self.on_client(cx, |c| c.open_pairing(), |s, uri, _| s.pairing_uri = Some(uri));
+    }
+
     pub fn sync_roster(&mut self, cx: &mut Context<Self>) {
         // The running device is always caught up (it follows the group
         // live); with none running there is nothing newer than the cached
@@ -1560,6 +1548,7 @@ impl Session {
                     s.refresh_access(cx);
                 }
                 s.pairing_uri = Some(uri);
+                s.refresh_relays(cx);
                 // Kept in settings so the sidebar names the mesh offline.
                 if mesh_name.is_some() && mesh_name != s.settings.mesh_name {
                     s.settings.mesh_name = mesh_name;
@@ -1592,6 +1581,8 @@ impl Session {
         // so absence is truth.
         self.roster
             .retain(|d| members.iter().any(|m| m.npub == d.npub));
+        // Let in by another device: nothing left to approve here.
+        self.join_requests.retain(|r| r.approving || !members.iter().any(|m| m.npub == r.npub));
         for m in members {
             if let Some(existing) = self.roster.iter_mut().find(|d| d.npub == m.npub) {
                 if m.name.is_some() {
@@ -1602,6 +1593,7 @@ impl Session {
                     existing.synced_at_ms = now;
                     existing.reachable = m.reachable;
                 }
+                existing.reached = m.reached;
                 existing.connected = m.connected;
                 existing.state = m.state;
                 if m.last_seen_secs.is_some() {
@@ -1614,6 +1606,7 @@ impl Session {
                     last_seen_secs: m.last_seen_secs,
                     synced_at_ms: now,
                     reachable: m.reachable,
+                    reached: m.reached,
                     connected: m.connected,
                     control: m.control,
                     state: m.state,
@@ -1739,15 +1732,14 @@ impl Session {
                 self.persist_roster();
                 self.last_error = Some("This device is no longer in the mesh.".into());
             }
-            // Inviting from the desktop app needs an approve prompt (not
-            // built yet); the mesh's inviting device handles requests.
-            Event::JoinRequest { peer, name } => {
+            Event::JoinRequest { peer, name, code } => {
                 // A member already, or asked before: nothing new to show
                 // (keep the newest name).
                 if !self.roster.iter().any(|d| d.npub == peer) {
                     let now = std::time::Instant::now();
                     if let Some(r) = self.join_requests.iter_mut().find(|r| r.npub == peer) {
                         r.name = name;
+                        r.code = code;
                         r.asked = now;
                     } else {
                         // Anyone who knows this device's ID can ask: the
@@ -1766,7 +1758,7 @@ impl Session {
                                 body: "Approve or decline on the Devices page.".into(),
                             });
                         }
-                        self.join_requests.push(JoinRequest { npub: peer, name, approving: false, asked: now });
+                        self.join_requests.push(JoinRequest { npub: peer, name, code, approving: false, asked: now });
                     }
                 }
             }
@@ -2053,29 +2045,6 @@ impl Session {
     }
 }
 
-/// This machine's addresses, loopback and IPv6 link-local left out (they
-/// never carry mesh traffic between machines). `None` when the system
-/// cannot say.
-fn local_addresses() -> Option<std::collections::BTreeSet<std::net::IpAddr>> {
-    let addrs = if_addrs::get_if_addrs().ok()?;
-    Some(
-        addrs
-            .into_iter()
-            .map(|i| i.ip())
-            .filter(mesh_address)
-            .collect(),
-    )
-}
-
-/// An address that can carry mesh traffic between machines: not loopback,
-/// not IPv6 link-local.
-fn mesh_address(ip: &std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => !v4.is_loopback(),
-        std::net::IpAddr::V6(v6) => !v6.is_loopback() && (v6.segments()[0] & 0xffc0) != 0xfe80,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2209,13 +2178,13 @@ mod tests {
     fn join_requests_are_bounded_and_deduplicated() {
         let mut s = session();
         let n = |i: usize| format!("npub1{i:058}");
-        let fx = s.apply_event(Event::JoinRequest { peer: n(0), name: Some("phone".into()) });
+        let fx = s.apply_event(Event::JoinRequest { peer: n(0), name: Some("phone".into()), code: "K7QM-2XPA".into() });
         assert!(matches!(&fx[..], [Effect::Notify { title, .. }] if title == "phone wants to join your mesh"));
-        let fx = s.apply_event(Event::JoinRequest { peer: n(0), name: Some("phone 2".into()) });
+        let fx = s.apply_event(Event::JoinRequest { peer: n(0), name: Some("phone 2".into()), code: "K7QM-2XPA".into() });
         assert!(fx.is_empty());
         assert_eq!((s.join_requests.len(), s.join_requests[0].name.as_deref()), (1, Some("phone 2")));
         for i in 1..JOIN_REQUESTS_MAX + 5 {
-            s.apply_event(Event::JoinRequest { peer: n(i), name: None });
+            s.apply_event(Event::JoinRequest { peer: n(i), name: None, code: "K7QM-2XPA".into() });
         }
         assert_eq!(s.join_requests.len(), JOIN_REQUESTS_MAX);
         assert_eq!(s.join_requests.last().unwrap().npub, n(JOIN_REQUESTS_MAX + 4), "the newest stays");
@@ -2253,16 +2222,6 @@ mod tests {
         assert_eq!(short.len(), 12 + 3 + 6);
         assert!(short.starts_with("npub1qqqqqqq") && short.contains("..."));
         assert_eq!(short_id("short"), "short");
-    }
-
-    #[test]
-    fn only_addresses_between_machines_count() {
-        let a = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
-        assert!(mesh_address(&a("192.168.1.5")));
-        assert!(mesh_address(&a("2001:db8::1")));
-        assert!(!mesh_address(&a("127.0.0.1")));
-        assert!(!mesh_address(&a("::1")));
-        assert!(!mesh_address(&a("fe80::1")));
     }
 
     // What the app stored before keeps loading: an older transfers.json

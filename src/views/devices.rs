@@ -52,14 +52,20 @@ pub fn avatar(id: &str, name: &str, dot: Presence, ring: gpui_kit::gpui::Hsla) -
 }
 
 /// Invite a device: this computer's pairing code as a QR in a dialog,
-/// with a copy action. In a private mesh the code names its relays.
+/// with a copy action. The code says where the mesh is, so nothing shows
+/// until the running client gave it, and it follows a change of network.
 pub fn open_pairing_dialog(session: &Entity<Session>, window: &mut Window, cx: &mut gpui_kit::gpui::App) {
-    let session = session.read(cx);
-    let Some(code) = session.pairing_uri.clone().or(session.my_npub.clone()) else { return };
-    let Some(qr) = crate::views::join::qr_image(&code) else { return };
+    session.update(cx, |s, cx| s.open_pairing(cx));
+    let session = session.clone();
     window.open_dialog(cx, move |dialog, _, cx| {
         let muted = cx.theme().muted_foreground;
-        let code = code.clone();
+        let shown = session.read(cx).pairing_uri.clone().and_then(|c| crate::views::join::qr_image(&c).map(|qr| (c, qr)));
+        let Some((code, qr)) = shown else {
+            return dialog
+                .title("Invite a device")
+                .width(px(380.))
+                .child(Label::new("Getting the pairing code...").text_sm().text_color(muted));
+        };
         dialog.title("Invite a device").width(px(380.)).child(
             div()
                 .flex()
@@ -74,7 +80,7 @@ pub fn open_pairing_dialog(session: &Entity<Session>, window: &mut Window, cx: &
                     .text_sm()
                     .text_color(muted),
                 )
-                .child(div().rounded(px(8.)).overflow_hidden().child(img(qr.clone()).size(px(220.))))
+                .child(div().rounded(px(8.)).overflow_hidden().child(img(qr).size(px(220.))))
                 .child(
                     Button::new("copy-pairing")
                         .icon(IconName::Copy)
@@ -144,7 +150,10 @@ impl DevicesView {
     fn request_row(&self, r: &crate::state::JoinRequest, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let who = r.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "A device".into());
-        let short = crate::state::short_id(&r.npub);
+        // A device with an older Noscat shows its ID instead of a code. It
+        // cannot join a mesh whose devices are its relays.
+        let old = !self.session.read(cx).relays.status.as_ref().is_some_and(|s| s.built_in);
+        let short = old.then(|| crate::state::short_id(&r.npub));
         let approve_npub = r.npub.clone();
         let decline_npub = r.npub.clone();
         div()
@@ -178,13 +187,19 @@ impl DevicesView {
                     .min_w_0()
                     .child(Label::new(format!("{who} wants to join the mesh")))
                     .child(
-                        Label::new(format!(
-                            "Device ID {short}. Approve only a device you are setting up: \
-                             check this ID on its screen."
-                        ))
-                        .text_sm()
-                        .text_color(theme.muted_foreground),
-                    ),
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .child(Label::new("Approve only if its screen shows").text_sm().text_color(theme.muted_foreground))
+                            .child(Label::new(r.code.clone()).font_weight(gpui_kit::gpui::FontWeight::SEMIBOLD)),
+                    )
+                    .children(short.map(|id| {
+                        Label::new(format!("An older Noscat shows its device ID instead: {id}"))
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                    })),
             )
             .child(
                 Button::new(SharedString::from(format!("decline-{}", r.npub)))

@@ -396,7 +396,7 @@ impl Session {
             move |c| c.set_mesh_stun(&servers),
             |s, done, cx| {
                 match done {
-                    Ok(()) => s.toasts.push(super::Toast::Done("STUN servers saved. Devices use them from their next start.".into())),
+                    Ok(()) => s.toasts.push(super::Toast::Done("STUN servers saved.".into())),
                     Err(e) => s.last_error = Some(format!("Couldn't save the STUN servers: {e}")),
                 }
                 s.refresh_access(cx);

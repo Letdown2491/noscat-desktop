@@ -1,6 +1,6 @@
 [package]
 name = "noscat-desktop"
-version = "0.10.0"
+version = "0.11.0"
 edition = "2024"
 license = "MIT"
 authors = ["noscat contributors"]
@@ -24,10 +24,6 @@ gpui-kit = { version = "0.11", default-features = false, features = ["component"
 # The complete Lucide icon catalog (the component crate re-exports only a
 # subset); no new crate in the tree, gpui-kit already depends on it.
 gpui-kit-assets = "0.11"
-# This machine's interface addresses, to notice a network switch (Wi-Fi to
-# Ethernet, a VPN coming up); no new crate in the tree, the FIPS data plane
-# already depends on it.
-if-addrs = "0.15"
 # Feature unification only: embeds icons in debug builds too. Our binary is
 # built in a container, and rust-embed's default debug mode reads icon files
 # from the container's registry path at runtime, which does not exist on the
@@ -37,11 +33,11 @@ rust-embed = { version = "8.7", features = ["debug-embed"] }
 # The protocol. The desktop app is pure Rust, so there is no FFI layer: we
 # embed noscat-client directly and replicate the small glue the FFI crate
 # provides for Kotlin (the mesh helpers).
-noscat-client = "0.10.0"
+noscat-client = "0.11.0"
 # Logs to stderr, only when RUST_LOG is set (diagnosing; silent otherwise).
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
 # Only to tell a sealed device file from a plain one (keystore.rs).
-noscat-core = "0.10.0"
+noscat-core = "0.11.0"
 nostr = { version = "0.45.8", default-features = false, features = ["std"] }
 
 # The zbus backend of the tray (ksni) and the file picker (rfd).
@@ -104,8 +100,9 @@ wl-clipboard-rs = "0.9"
 lto = "thin"
 codegen-units = 1
 
-# noscat's patched FIPS, from the noscat tag this release is built with
-# (third_party/README.md there): the published noscat crates name the
-# crates.io one. It stays until a FIPS release has the fixes.
 [patch.crates-io]
-nvpn-fips-core = { git = "https://github.com/Letdown2491/noscat", tag = "v0.10.0" }
+# DEVELOPMENT of 0.11.0: the checkout beside this one. A release takes
+# noscat from crates.io again.
+noscat-client = { path = "../noscat/crates/noscat-client" }
+noscat-core = { path = "../noscat/crates/noscat-core" }
+noscat-relay = { path = "../noscat-relay" }

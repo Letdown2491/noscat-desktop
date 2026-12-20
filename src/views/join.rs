@@ -116,6 +116,8 @@ pub struct JoinView {
     session: Entity<Session>,
     code_input: Entity<InputState>,
     phase: Phase,
+    /// The code both screens show for this request, once worked out.
+    code: Option<String>,
     /// A real failure (not a timeout), shown under the form.
     error: Option<String>,
     /// The "Joining from a CLI device?" section is open.
@@ -144,6 +146,7 @@ impl JoinView {
             session,
             code_input,
             phase: Phase::Idle,
+            code: None,
             error: None,
             show_cli: false,
             copied: false,
@@ -159,7 +162,7 @@ impl JoinView {
         }
         let Some(owner) = join_target(&self.code_input.read(cx).value()) else {
             self.error = Some(
-                "That is not a pairing code. Copy it from Settings > Device ID on a \
+                "That is not a pairing code. Copy it from Invite a device on a \
                  device in the mesh."
                     .into(),
             );
@@ -167,8 +170,31 @@ impl JoinView {
             return;
         };
         self.error = None;
+        // Never the code of an earlier attempt, with another device.
+        self.code = None;
         self.phase = Phase::Waiting { since: Instant::now() };
         cx.notify();
+
+        // The other screen shows the same code. Slow on purpose, so not here.
+        let me = self.session.read(cx).my_npub.clone();
+        let target = owner.clone();
+        cx.spawn(async move |this, cx| {
+            let code = cx
+                .background_executor()
+                .spawn(async move {
+                    let me = match me {
+                        Some(me) => me,
+                        None => mesh_helpers::device_npub(&paths::mesh_dir()).ok()?,
+                    };
+                    noscat_client::pairing_code(&me, &target).ok()
+                })
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                t.code = code;
+                cx.notify();
+            });
+        })
+        .detach();
 
         // Tick once a second for the countdown while waiting.
         cx.spawn(async move |this, cx| {
@@ -253,7 +279,7 @@ impl JoinView {
             .child(step_title(1, "Paste a pairing code from a device in the mesh", cx))
             .child(
                 Label::new(
-                    "On that device, open Settings > Device ID and press Copy. On a \
+                    "On that device, press Invite a device and copy its pairing code. On a \
                      computer running the Noscat CLI, run noscat mesh qr.",
                 )
                 .text_sm()
@@ -282,7 +308,7 @@ impl JoinView {
 
     /// Step 2: approve on the other device. Live while waiting, with the
     /// countdown; after a timeout it offers to keep waiting.
-    fn render_approve(&self, my_name: &str, short: &str, cx: &mut Context<Self>) -> Div {
+    fn render_approve(&self, short: &str, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
         let active = !matches!(self.phase, Phase::Idle);
         let mut c = card(cx)
@@ -290,8 +316,8 @@ impl JoinView {
             .child(step_title(2, "Approve it on that device", cx))
             .child(
                 Label::new(format!(
-                    "Its Devices page shows a request from \"{my_name}\". Check that \
-                     the device ID there matches this one, then press Approve."
+                    "Its Devices page shows a request. Press Approve there only if it shows \
+                     the same code as here."
                 ))
                 .text_sm()
                 .text_color(theme.muted_foreground),
@@ -302,7 +328,7 @@ impl JoinView {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(Label::new("This device's ID").text_sm().text_color(theme.muted_foreground))
+                    .child(Label::new("Code").text_sm().text_color(theme.muted_foreground))
                     .child(
                         div()
                             .px_2()
@@ -311,9 +337,22 @@ impl JoinView {
                             .bg(theme.background)
                             .border_1()
                             .border_color(theme.border)
-                            .child(Label::new(short.to_string()).text_sm()),
+                            .child(
+                                Label::new(self.code.clone().unwrap_or_else(|| "---- ----".into()))
+                                    .text_size(px(20.))
+                                    .font_weight(gpui_kit::gpui::FontWeight::SEMIBOLD),
+                            ),
                     ),
-            );
+            )
+            // A code that names devices comes from one with a relay of its
+            // own, so never from an older Noscat.
+            .when(!self.code_input.read(cx).value().contains(".noscat"), |c| {
+                c.child(
+                    Label::new(format!("A device with an older Noscat shows this ID instead: {short}"))
+                        .text_xs()
+                        .text_color(theme.muted_foreground),
+                )
+            });
 
         match self.phase {
             Phase::Waiting { since } => {
@@ -491,7 +530,6 @@ impl Render for JoinView {
         let starting = session.starting;
         let id = session.my_npub.clone().unwrap_or_default();
         let short = crate::state::short_id(&id);
-        let my_name = session.settings.device_name.clone();
         let mesh_name = session.settings.mesh_name.clone();
         let theme = cx.theme().clone();
 
@@ -510,7 +548,7 @@ impl Render for JoinView {
             column.child(self.render_reconnect(starting, mesh_name, cx))
         } else {
             let paste = self.render_paste(cx);
-            let approve = self.render_approve(&my_name, &short, cx);
+            let approve = self.render_approve(&short, cx);
             let cli = self.render_cli(&id, cx);
             column
                 .child(

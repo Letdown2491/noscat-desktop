@@ -1,5 +1,5 @@
 //! Settings tab, grouped into cards: This computer (name, pairing code),
-//! Network (reachability, port, the mesh's STUN servers, how the keys are
+//! Network (relays, reachability, port, the mesh's STUN servers, how the keys are
 //! kept), Access (who may do what to this computer), Appearance,
 //! Storage (folders, openable), and the danger zone: Disconnect
 //! (reversible, so immediate) and Forget mesh (behind a confirm dialog).
@@ -23,6 +23,7 @@ use gpui_kit_assets::IconName;
 use crate::app::Tab;
 use crate::palette;
 use crate::paths;
+use crate::state::relays::{reach_text, relay_text, setup_text, stun_text};
 use crate::state::{RunMode, Session};
 
 /// How long "Saved" shows after a rename.
@@ -169,6 +170,25 @@ impl SettingsView {
         .detach();
     }
 
+    fn confirm_drop_relays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let session = session.clone();
+            alert
+                .title("Stop using the old relays?")
+                .description(
+                    "Your devices no longer need them. They only help a device that lost touch with all \
+                     the others find them again. This applies to every device in the mesh.",
+                )
+                .show_cancel(true)
+                .ok_text("Stop using them")
+                .on_ok(move |_, _, cx| {
+                    session.update(cx, |s, cx| s.drop_last_resort(cx));
+                    true
+                })
+        });
+    }
+
     fn confirm_forget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let session = self.session.clone();
         window.open_alert_dialog(cx, move |alert, _, _| {
@@ -197,6 +217,12 @@ impl Render for SettingsView {
         if self.session.read(cx).focus_name {
             self.session.update(cx, |s, _| s.focus_name = false);
             self.name_input.update(cx, |i, cx| i.focus(window, cx));
+        }
+
+        // The setup steps name this computer's address. Looked up again
+        // after a restart, which the switch above them causes.
+        if self.show_reach_help && self.session.read(cx).relays.address.is_none() {
+            self.session.update(cx, |s, cx| s.find_address(cx));
         }
 
         // Fill the STUN field when the list arrives or changes elsewhere.
@@ -262,7 +288,7 @@ impl Render for SettingsView {
                 .icon(IconName::QrCode)
                 .label("Show pairing code")
                 .compact()
-                .disabled(session.my_npub.is_none())
+                .disabled(!connected)
                 .on_click(cx.listener(|this, _, window, cx| {
                     crate::views::devices::open_pairing_dialog(&this.session, window, cx);
                 })),
@@ -278,10 +304,34 @@ impl Render for SettingsView {
 
         // Network: reachability (setup behind a disclosure), the port, and
         // how the device keys are kept.
+        let name = |npub: &str| session.peer_name(npub);
+        let relay_rows: Vec<AnyElement> = match &session.relays.status {
+            Some(s) if session.in_mesh && connected => {
+                let (value, what) = relay_text(s, session.roster.len(), name);
+                let mut rows =
+                    vec![row("Relays", Some(what), Label::new(value).text_sm().text_color(muted), muted).into_any_element()];
+                if s.built_in && !s.outside.is_empty() {
+                    rows.push(
+                        row(
+                            "Old relays",
+                            Some("Asked only when no other device answers.".into()),
+                            Button::new("drop-relays")
+                                .label("Stop using them...")
+                                .compact()
+                                .on_click(cx.listener(|this, _, window, cx| this.confirm_drop_relays(window, cx))),
+                            muted,
+                        )
+                        .into_any_element(),
+                    );
+                }
+                rows
+            }
+            _ => Vec::new(),
+        };
         let reachable_on = session.settings.reachable;
         let mut reach_row = div().flex().flex_col().child(row(
             "Reachable from the internet",
-            Some("Lets devices on other networks connect through this computer. One per mesh is enough.".into()),
+            Some(reach_text(reachable_on, &session.roster, session.my_npub.as_deref(), name)),
             Switch::new("reachable")
                 .checked(reachable_on)
                 .disabled(session.starting)
@@ -323,12 +373,11 @@ impl Render for SettingsView {
                 )
                 .when(self.show_reach_help, |d| {
                     d.child(
-                        Label::new(
-                            "On your router, forward UDP port 41641 to this computer, and keep it \
-                             running. A phone on mobile data or a laptop elsewhere then connects \
-                             through it, using this connection's upload bandwidth. Amber dots on \
-                             the Devices page turning green show it works.",
-                        )
+                        Label::new(if session.relays.looking {
+                            "Looking for this computer's address...".to_string()
+                        } else {
+                            setup_text(session.relays.address.as_ref())
+                        })
                         .text_sm()
                         .text_color(muted),
                     )
@@ -374,21 +423,20 @@ impl Render for SettingsView {
                     ),
             )
             .child(
-                Label::new(
-                    "How the mesh's devices learn their public address, as ip:port, separated by commas. \
-                     Shared with every member. Empty: public servers, or none on a private mesh.",
-                )
+                Label::new(stun_text(session.relays.status.as_ref().is_some_and(|s| s.built_in)))
                 .text_sm()
                 .text_color(muted),
             );
+        let mut network_rows = relay_rows;
+        network_rows.extend([
+            reach_row.into_any_element(),
+            port_row.into_any_element(),
+            stun_row.into_any_element(),
+            keys_row.into_any_element(),
+        ]);
         let network = card(
             "Network",
-            vec![
-                reach_row.into_any_element(),
-                port_row.into_any_element(),
-                stun_row.into_any_element(),
-                keys_row.into_any_element(),
-            ],
+            network_rows,
             border,
             surface,
             muted,

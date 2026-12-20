@@ -20,7 +20,7 @@ no account and no root. With it you can:
   <img src="docs/services.png" width="49%" alt="The Services page before any are added: this computer's services with Add service, then the mesh's">
 </p>
 
-Status: early development. Version 0.10.0 runs Noscat 0.10.0.
+Status: early development. Version 0.11.0 runs Noscat 0.11.0.
 
 ## Install
 
@@ -65,32 +65,17 @@ Noscat is now in your app launcher. For the Xorg build, the archive and the prog
 The app cannot create a mesh yet; a device running the Noscat CLI does
 that (`noscat mesh create <name>`).
 
-1. On a device in the mesh, show its pairing code: `noscat mesh qr` on a
-   CLI device, **Invite a device** in this app, or Settings > Device ID
-   on Android.
-2. Paste that code (or the bare `npub1...`) into the app's join screen
-   and press **Request to join** (or Enter). The app sends that device a
-   join request and waits up to two minutes, with a countdown; if time runs
-   out, **Keep waiting** asks again.
-3. Approve the request on that device: Approve on the apps' Devices tab;
-   on a CLI running `noscat up` in a terminal, type the `invite npub1...`
-   line it prints; on a CLI running as a service, run
-   `noscat mesh requests` and answer y. The app connects by itself.
+1. On a device in the mesh, show its pairing code: **Invite a device** in the apps, or `noscat mesh qr` on a CLI device.
+2. Paste the whole code into the app's join screen and press **Request to join** (or Enter). The app asks that device to let it in, shows a short code such as `QQG6-HG29`, and waits up to two minutes, with a countdown; if time runs out, **Keep waiting** asks again.
+3. On that device, check that the request shows the same short code, then approve it: Approve on the apps' Devices tab; on a CLI running `noscat up` in a terminal, type the `invite npub1...` line it prints; on a CLI running as a service, run `noscat mesh requests` and answer y. The app connects by itself.
 
-Once this computer is in the mesh, it approves join requests too: a device
-that pastes or scans this computer's code shows up on the Devices tab with
-Approve and Decline. Check the short device ID against the joining
-device's screen before approving.
+Once this computer is in the mesh, it approves join requests too: a device that pastes or scans this computer's code shows up on the Devices tab with Approve and Decline. Approve it only if both screens show the same short code.
 
-A private mesh (`noscat mesh private`, on a members-only relay such as
-noscat-relay) is joined with the member's whole pairing code instead
-(`noscat mesh qr` prints it: `noscat:npub1...?relay=...`); the app then
-joins through that relay alone, and publishes nothing to public relays. In a private mesh, the pairing code
-(Invite a device, or Settings > Show pairing code) names the mesh's relays too.
+For devices on different networks to connect, one member must be reachable from the internet (Settings > Reachable from the internet, or a server running `noscat up --reachable`); on one LAN, devices find each other directly.
 
-For devices on different networks to connect, one member must be reachable
-from the internet (Settings > Reachable from the internet, or a server running
-`noscat up --reachable`); on one LAN, devices find each other directly.
+## Relays
+
+Since 0.11.0 the mesh's devices are its relays, so it needs no other server, and Settings > Relays says "Built in". A mesh made before 0.11.0 switches by itself once every device is updated and one that the internet can reach is confirmed; until then the same row says which devices it waits for. Keep your own noscat-relay running until it says "Built in". After that the old relays are asked only when no other device answers, and **Old relays** in the same place stops using them for good. A device on an older version cannot join any more: update it first.
 
 ## Devices and chat
 
@@ -208,8 +193,8 @@ Linux):
 - `settings.json`: device name and options, including **Reachable from
   the internet** (Settings): this computer becomes the mesh's meeting point
   for devices on other networks, like `noscat up --reachable`. It binds UDP
-  41641, which the router must forward to it; one reachable device per
-  mesh is enough. Suggestions you answered with Don't ask again are kept
+  41641, which the router must forward to it; a second reachable device
+  keeps the others connected while this one is off. Suggestions you answered with Don't ask again are kept
   here too (as program names and, for network devices, their address and
   port), owner-only but not encrypted.
 - `device/identity.nsec`, `device/mesh-state.json`,
@@ -236,9 +221,7 @@ Linux):
 ## Building
 
 Built with GPUI (through gpui-kit) in pure Rust. It embeds the
-`noscat-client` crate directly (from crates.io, with Noscat's patched
-`nvpn-fips-core` from its `v0.10.0` tag), so there is no protocol code
-here. [AGENTS.md](AGENTS.md) describes the code in detail.
+`noscat-client` crate directly (from crates.io), so there is no protocol code here. [AGENTS.md](AGENTS.md) describes the code in detail.
 
 Plain cargo works wherever a Rust toolchain exists (on Linux with the
 fontconfig, freetype, xkbcommon, xcb, Wayland and Vulkan development
@@ -259,10 +242,7 @@ podman run --rm -v noscat-desktop-cargo-home:/usr/local/cargo:z -v "$PWD:/work:Z
 
 Build the binary the same way with `sh -c "cargo build --release"`.
 
-To try unreleased Noscat changes, in `Cargo.toml`'s `[patch.crates-io]`
-temporarily point `noscat-client` and `noscat-core` at a Noscat checkout
-beside this one (`../noscat/crates/...`) and `nvpn-fips-core` at its
-`third_party/nvpn-fips-core`, and mount it in the container:
+To try unreleased Noscat changes, in `Cargo.toml`'s `[patch.crates-io]` temporarily point `noscat-client` and `noscat-core` at a Noscat checkout beside this one (`../noscat/crates/...`), and mount it in the container:
 
 ```
 podman run --rm -v noscat-desktop-cargo-home:/usr/local/cargo:z -v "$PWD:/work:Z" \

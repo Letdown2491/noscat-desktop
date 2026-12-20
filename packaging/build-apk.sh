@@ -4,7 +4,7 @@
 #
 #   mkdir -p packaging/apk/out
 #   podman run --rm -v "$PWD/packaging:/srv:ro,Z" -v "$PWD/packaging/apk/out:/out:Z" \
-#     docker.io/library/alpine:3.22 sh /srv/build-apk.sh 0.10.0
+#     docker.io/library/alpine:3.22 sh /srv/build-apk.sh 0.11.0
 #
 # The release workflow runs the same command. abuild downloads the tag's
 # source from GitHub, so the tag must already be pushed.
@@ -18,7 +18,7 @@
 # Output: /out/noscat-desktop-<version>-r0-x86_64.apk
 set -eu
 
-VERSION="${1:?usage: build-apk.sh <version>, such as 0.10.0}"
+VERSION="${1:?usage: build-apk.sh <version>, such as 0.11.0}"
 WORK=/home/builder/pkg/noscat-desktop
 OUT=/out
 KEYNAME=noscat-desktop

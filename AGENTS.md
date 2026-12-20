@@ -42,9 +42,8 @@ closes.
    not protocol code. To build against unreleased noscat changes, in
    `[patch.crates-io]` temporarily point `noscat-client` and `noscat-core`
    at the local checkout (`../noscat/crates/...`, mounted at `/noscat` in
-   the container; README, Building) and `nvpn-fips-core` at its
-   `third_party/`. A release drops the two noscat lines and takes
-   `nvpn-fips-core` from the noscat tag (noscat's `docs/releasing.md`).
+   the container; README, Building). A release drops the whole section
+   (noscat's `docs/releasing.md`).
    The upstream API contract is `API.md` in the
    [noscat repo](https://github.com/Letdown2491/noscat/blob/main/API.md):
    consult it before touching event handling, the client surface, or mesh
@@ -143,11 +142,12 @@ closes.
   the mesh directory, or run the device for the call (one device per
   directory; `Client::start` locks it). Call from the background executor
   only.
+- `src/state/relays.rs`: how the mesh's devices find each other (0.11.0): `RelayState`, the texts for the Relays row and for a reachable computer's state ("not confirmed yet" until `Member.reached`), the setup steps with this computer's addresses, and turning the old relays off. Read again on every `Roster`. The switch to built-in relays happens by itself and shows no message (a decision, not an omission).
 - `src/paths.rs`: XDG data locations (device dir `device/` with the
   identity, `members.json`, settings, inbox) and load/store helpers.
 - `src/views/`: `join` (step 1 paste the inviting device's pairing code or
-  npub, step 2 wait for approval with a countdown and this device's ID to
-  compare; this device's QR sits under "Inviting from the noscat CLI
+  npub, step 2 wait for approval with a countdown and the pairing code (`pairing_code`) to
+  compare with the other screen; this device's QR sits under "Inviting from the noscat CLI
   instead?"; a device with a mesh sees Offline with Connect),
   `devices` (sections THIS COMPUTER and OTHER DEVICES; this computer's
   row: Rename, Settings with the name focused (`Session::focus_name`);
@@ -238,11 +238,8 @@ closes.
   updates on `Roster`/`MemberSeen` events; presence ages forward between
   them.
 - Connections drop on network change (`Event::TunnelClosed`) and come back
-  on the next use. `Session::spawn_network_watch` polls this machine's
-  addresses every 3 s (`if-addrs`, loopback and IPv6 link-local left out)
-  and calls `Client::network_changed` when they change, as the Android app
-  does on a new default network; without it paths take a minute or two
-  to recover. noscat also retries a failed chat send once on a fresh
+  on the next use. The client watches this machine's addresses itself
+  since 0.11.0; the app does nothing on a network change. noscat also retries a failed chat send once on a fresh
   connection.
 - Joining: the join screen runs `mesh::join`, which sends the named member a
   join request and waits for the invitation (accepted from that member
@@ -264,7 +261,8 @@ closes.
   seconds; `MemberSeen` carries each member's current name and updates
   the roster at once.
 - Join requests (`Event::JoinRequest`) wait in `Session::join_requests`
-  and show on the Devices page with the asker's short ID; Approve invites
+  and show on the Devices page with the pairing code the asker's screen
+  shows too (`JoinRequest.code`; the short ID when there is none); Approve invites
   on the background executor. A desktop notification goes out for each
   new request, for chat messages not on screen in a focused window, and
   for files received while the window is unfocused (`notify-rust`, off the
