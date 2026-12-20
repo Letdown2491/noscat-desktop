@@ -75,7 +75,7 @@ For devices on different networks to connect, one member must be reachable from 
 
 ## Relays
 
-Since 0.11.0 the mesh's devices are its relays, so it needs no other server and there is nothing to set up. A mesh made before 0.11.0 switches by itself once every device is updated and one that the internet can reach is confirmed; until then Settings > Network says which devices it waits for. Keep your own noscat-relay running until **Old relays** there says it is no longer needed. From then on the old relays are asked only when no other device answers, and the same row stops using them for good. A device on an older version cannot join any more: update it first.
+Since 0.11.0 the mesh's devices are its relays, so it needs no other server and there is nothing to set up. A mesh made before 0.11.0 switches by itself once every device is updated and one that the internet can reach is confirmed; until then Settings > Network says which devices it waits for. Keep your own noscat-relay running until then. After the switch it shows there as a **Fallback relay**, asked only when none of your devices answers, and **Remove** stops using it for good. A device on an older version cannot join any more: update it first.
 
 ## Devices and chat
 

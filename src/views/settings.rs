@@ -23,7 +23,7 @@ use gpui_kit_assets::IconName;
 use crate::app::Tab;
 use crate::palette;
 use crate::paths;
-use crate::state::relays::{old_relays_text, reach_text, relay_text, setup_text, stun_text};
+use crate::state::relays::{fallback_text, reach_text, relay_text, setup_text, stun_text};
 use crate::state::{RunMode, Session};
 
 /// How long "Saved" shows after a rename.
@@ -175,13 +175,13 @@ impl SettingsView {
         window.open_alert_dialog(cx, move |alert, _, _| {
             let session = session.clone();
             alert
-                .title("Stop using the old relays?")
+                .title("Remove the fallback relay?")
                 .description(
-                    "Your devices no longer need them. They only help a device that lost touch with all \
-                     the others find them again. This applies to every device in the mesh.",
+                    "Your devices don't need it. It only helps a device that lost touch with all the others \
+                     find them again. This applies to every device in the mesh.",
                 )
                 .show_cancel(true)
-                .ok_text("Stop using them")
+                .ok_text("Remove")
                 .on_ok(move |_, _, cx| {
                     session.update(cx, |s, cx| s.drop_last_resort(cx));
                     true
@@ -318,13 +318,13 @@ impl Render for SettingsView {
                 let (value, what) = relay_text(s, session.roster.len(), name);
                 vec![row("Relays", Some(what), Label::new(value).text_sm().text_color(muted), muted).into_any_element()]
             }
-            Some(s) => old_relays_text(s)
-                .map(|what| {
+            Some(s) => fallback_text(s)
+                .map(|(title, what)| {
                     row(
-                        "Old relays",
+                        title,
                         Some(what.into()),
                         Button::new("drop-relays")
-                            .label("Stop using them...")
+                            .label("Remove...")
                             .compact()
                             .on_click(cx.listener(|this, _, window, cx| this.confirm_drop_relays(window, cx))),
                         muted,

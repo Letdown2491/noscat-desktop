@@ -142,7 +142,7 @@ closes.
   the mesh directory, or run the device for the call (one device per
   directory; `Client::start` locks it). Call from the background executor
   only.
-- `src/state/relays.rs`: how the mesh's devices find each other (0.11.0): `RelayState`, the texts for the Relays row (before the switch), Old relays and STUN rows (after it, only while some are left) and for a reachable computer's state ("not confirmed yet" until `Member.reached`), the setup steps with this computer's addresses, and turning the old relays off. Read again on every `Roster`. The switch to built-in relays happens by itself and shows no message (a decision, not an omission).
+- `src/state/relays.rs`: how the mesh's devices find each other (0.11.0): `RelayState`, the texts for the Relays row (before the switch), Fallback relay and STUN rows (after it, only while some are left) and for a reachable computer's state ("not confirmed yet" until `Member.reached`), the setup steps with this computer's addresses, and turning the old relays off. Read again on every `Roster`. The switch to built-in relays happens by itself and shows no message (a decision, not an omission).
 - `src/paths.rs`: XDG data locations (device dir `device/` with the
   identity, `members.json`, settings, inbox) and load/store helpers.
 - `src/views/`: `join` (step 1 paste the inviting device's pairing code or

@@ -47,14 +47,24 @@ pub fn relay_text(s: &RelayStatus, members: usize, name: impl Fn(&str) -> String
     (value, what)
 }
 
-/// Settings' Old relays row: only after the switch, and only while the mesh
-/// still has some. A mesh without has nothing to say about relays.
-pub fn old_relays_text(s: &RelayStatus) -> Option<&'static str> {
-    (s.built_in && !s.outside.is_empty()).then_some(if s.last_resort {
-        "No other device answers, so this computer is asking them."
-    } else {
-        "No longer needed: your devices do this themselves now. Asked only when no other device answers."
-    })
+/// Settings' Fallback relay row, title and text: only after the switch, and
+/// only while the mesh still lists relays from before. A mesh without has
+/// nothing to say about relays.
+pub fn fallback_text(s: &RelayStatus) -> Option<(&'static str, &'static str)> {
+    if !s.built_in || s.outside.is_empty() {
+        return None;
+    }
+    let one = s.outside.len() == 1;
+    let title = if one { "Fallback relay" } else { "Fallback relays" };
+    Some((
+        title,
+        match (s.last_resort, one) {
+            (true, true) => "None of your devices answers right now, so this computer is asking it.",
+            (true, false) => "None of your devices answers right now, so this computer is asking them.",
+            (false, true) => "Your devices don't need it anymore. It's asked only if none of them answers.",
+            (false, false) => "Your devices don't need these anymore. They're asked only if none of your devices answers.",
+        },
+    ))
 }
 
 /// Under the "Reachable from the internet" switch: how this computer is
@@ -136,8 +146,8 @@ impl Session {
             |c| c.set_mesh_relays(&[]),
             |s, done, cx| {
                 match done {
-                    Ok(()) => s.toasts.push(Toast::Done("The old relays are no longer used.".into())),
-                    Err(e) => s.last_error = Some(format!("Couldn't stop using the old relays: {e}")),
+                    Ok(()) => s.toasts.push(Toast::Done("The fallback relay is removed.".into())),
+                    Err(e) => s.last_error = Some(format!("Couldn't remove the fallback relay: {e}")),
                 }
                 s.refresh_relays(cx);
             },
@@ -177,15 +187,18 @@ mod tests {
     #[test]
     fn after_the_switch_only_what_is_left_over_shows() {
         let mut s = RelayStatus { outside: vec!["wss://r".into()], ..Default::default() };
-        assert_eq!(old_relays_text(&s), None);
+        assert_eq!(fallback_text(&s), None);
         assert!(stun_text(&s, false).is_some());
         s.built_in = true;
-        assert!(old_relays_text(&s).unwrap().starts_with("No longer needed"));
+        assert_eq!(fallback_text(&s).unwrap().0, "Fallback relay");
+        assert!(fallback_text(&s).unwrap().1.starts_with("Your devices don't need it"));
+        s.outside.push("wss://q".into());
+        assert_eq!(fallback_text(&s).unwrap().0, "Fallback relays");
         s.last_resort = true;
-        assert!(old_relays_text(&s).unwrap().starts_with("No other device"));
+        assert!(fallback_text(&s).unwrap().1.ends_with("asking them."));
         assert!(stun_text(&s, true).is_some());
         s.outside.clear();
-        assert_eq!(old_relays_text(&s), None);
+        assert_eq!(fallback_text(&s), None);
         assert_eq!(stun_text(&s, false), None);
     }
 
