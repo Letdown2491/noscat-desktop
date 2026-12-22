@@ -318,6 +318,7 @@ closes.
   identifier: the command (`noscat up`), crates, packages, app ids, data
   folders, the `noscat:` pairing scheme, and code formatting in docs.
 - Single binary crate, edition 2024, MIT.
+- CI runs `cargo fmt --check` (`rustfmt.toml`: width 120), `cargo clippy --all-targets -- -D warnings` and `cargo test`; run all three in the container before committing (`rustup component add rustfmt clippy` first).
 - Commit messages: imperative, no em dashes.
 - Keep dependency count small and pinned by the lockfile so builds are
   reproducible from a clean checkout.
