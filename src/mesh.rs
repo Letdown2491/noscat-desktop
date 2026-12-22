@@ -68,7 +68,16 @@ fn with_device_joining<T>(dir: &Path, join_relays: Vec<String>, f: impl FnOnce(&
 pub fn members_of(c: &Client) -> Vec<MeshMember> {
     c.members()
         .into_iter()
-        .map(|m| MeshMember { npub: m.npub, name: m.name, last_seen_secs: m.last_seen_secs, reachable: m.reachable, reached: m.reached, connected: m.connected, control: m.control, state: m.state })
+        .map(|m| MeshMember {
+            npub: m.npub,
+            name: m.name,
+            last_seen_secs: m.last_seen_secs,
+            reachable: m.reachable,
+            reached: m.reached,
+            connected: m.connected,
+            control: m.control,
+            state: m.state,
+        })
         .collect()
 }
 

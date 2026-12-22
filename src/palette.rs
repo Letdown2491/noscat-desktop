@@ -3,7 +3,7 @@
 //! dark mode (presence dots, delivery states, the blue of sent bubbles and
 //! badges), plus the per-device avatar hues.
 
-use gpui_kit::gpui::{rgb, Hsla};
+use gpui_kit::gpui::{Hsla, rgb};
 
 fn hex(value: u32) -> Hsla {
     Hsla::from(rgb(value))
@@ -64,9 +64,7 @@ pub fn on_color() -> Hsla {
 /// white text in both themes. No reds or pinks: next to status dots they
 /// read as errors.
 pub fn avatar(id: &str) -> Hsla {
-    const HUES: [u32; 8] = [
-        0x2563eb, 0x7c3aed, 0x0891b2, 0x059669, 0xd97706, 0x4f46e5, 0x0d9488, 0x9333ea,
-    ];
+    const HUES: [u32; 8] = [0x2563eb, 0x7c3aed, 0x0891b2, 0x059669, 0xd97706, 0x4f46e5, 0x0d9488, 0x9333ea];
     // FNV-1a: stable across runs and platforms (std's hasher is not).
     let mut h: u32 = 0x811c9dc5;
     for b in id.bytes() {

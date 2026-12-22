@@ -18,14 +18,11 @@ use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _, WindowExt as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    AnyElement, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_kit_assets::IconName;
-use noscat_client::{
-    AccessAnswer, AccessGroup, AccessRule, AccessRules, ServiceAccess, ServiceKind,
-};
+use noscat_client::{AccessAnswer, AccessGroup, AccessRule, AccessRules, ServiceAccess, ServiceKind};
 
 use crate::palette;
 use crate::state::Session;
@@ -58,25 +55,13 @@ fn rule_label(rule: AccessRule) -> &'static str {
 fn group_title(group: AccessGroup) -> (&'static str, &'static str, IconName) {
     match group {
         AccessGroup::Send => ("Send things", "Files, chat and clipboard", IconName::Send),
-        AccessGroup::Control => (
-            "Open a terminal",
-            "A shell on this computer, as you",
-            IconName::SquareTerminal,
-        ),
-        AccessGroup::Services => (
-            "Use services",
-            "Then each service's own rule decides",
-            IconName::Server,
-        ),
+        AccessGroup::Control => ("Open a terminal", "A shell on this computer, as you", IconName::SquareTerminal),
+        AccessGroup::Services => ("Use services", "Then each service's own rule decides", IconName::Server),
     }
 }
 
 /// The groups in the order the page shows them.
-const GROUPS: [AccessGroup; 3] = [
-    AccessGroup::Send,
-    AccessGroup::Control,
-    AccessGroup::Services,
-];
+const GROUPS: [AccessGroup; 3] = [AccessGroup::Send, AccessGroup::Control, AccessGroup::Services];
 
 /// "Send allowed, terminal asks, services blocked": a device's own rules.
 fn summary(rules: &AccessRules) -> String {
@@ -85,19 +70,11 @@ fn summary(rules: &AccessRules) -> String {
         AccessRule::Ask => "asks",
         AccessRule::Deny => "blocked",
     };
-    format!(
-        "Send {}, terminal {}, services {}",
-        word(rules.send),
-        word(rules.control),
-        word(rules.services)
-    )
+    format!("Send {}, terminal {}, services {}", word(rules.send), word(rules.control), word(rules.services))
 }
 
 fn section(title: impl Into<SharedString>, muted: Hsla) -> Div {
-    div()
-        .px_1()
-        .pb_2()
-        .child(crate::ui::section_label(title.into().to_uppercase(), muted))
+    div().px_1().pb_2().child(crate::ui::section_label(title.into().to_uppercase(), muted))
 }
 
 fn muted_line(text: impl Into<SharedString>, muted: Hsla) -> Label {
@@ -142,32 +119,22 @@ impl AccessView {
         options.push(AccessRule::Deny);
         let key = who.clone().unwrap_or_else(|| "everyone".into());
         let theme = cx.theme().clone();
-        div()
-            .flex()
-            .flex_row()
-            .p(px(2.))
-            .gap(px(2.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(theme.border)
-            .children(options.into_iter().map(|rule| {
+        div().flex().flex_row().p(px(2.)).gap(px(2.)).rounded(px(6.)).border_1().border_color(theme.border).children(
+            options.into_iter().map(|rule| {
                 let who = who.clone();
                 let name = name.clone();
-                Button::new(SharedString::from(format!(
-                    "rule-{key}-{}-{}",
-                    group.name(),
-                    rule.name()
-                )))
-                .label(rule_label(rule))
-                .compact()
-                .ghost()
-                .selected(rule == current)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if rule != current {
-                        this.change_rule(who.clone(), name.clone(), group, rule, window, cx);
-                    }
-                }))
-            }))
+                Button::new(SharedString::from(format!("rule-{key}-{}-{}", group.name(), rule.name())))
+                    .label(rule_label(rule))
+                    .compact()
+                    .ghost()
+                    .selected(rule == current)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if rule != current {
+                            this.change_rule(who.clone(), name.clone(), group, rule, window, cx);
+                        }
+                    }))
+            }),
+        )
     }
 
     /// Change a rule, confirming first where the plan says to: a terminal
@@ -183,19 +150,16 @@ impl AccessView {
         cx: &mut Context<Self>,
     ) {
         let session = self.session.clone();
-        let terminal_warning = "A device with a terminal can do anything you can on this computer, including change these rules.";
+        let terminal_warning =
+            "A device with a terminal can do anything you can on this computer, including change these rules.";
         let apply = move |cx: &mut gpui_kit::gpui::App| {
             session.update(cx, |s, cx| s.set_access(who.clone(), group, Some(rule), cx));
         };
         match &name {
             // The defaults: who it changes.
             n if n.is_empty() => {
-                let affected: Vec<String> = self
-                    .devices(cx)
-                    .into_iter()
-                    .filter(|d| !d.custom && !d.blocked)
-                    .map(|d| d.name)
-                    .collect();
+                let affected: Vec<String> =
+                    self.devices(cx).into_iter().filter(|d| !d.custom && !d.blocked).map(|d| d.name).collect();
                 if affected.is_empty() {
                     apply(cx);
                     return;
@@ -223,11 +187,7 @@ impl AccessView {
                         .description(body.clone())
                         .show_cancel(true)
                         .ok_text(if loosens { "Allow" } else { "Change" })
-                        .ok_variant(if loosens {
-                            ButtonVariant::Danger
-                        } else {
-                            ButtonVariant::Primary
-                        })
+                        .ok_variant(if loosens { ButtonVariant::Danger } else { ButtonVariant::Primary })
                         .on_ok(move |_, _, cx| {
                             apply(cx);
                             true
@@ -278,20 +238,11 @@ impl AccessView {
             .unwrap_or_else(|| devices[0].npub.clone());
 
         // The list.
-        let mut list = div()
-            .id("access-devices")
-            .flex()
-            .flex_col()
-            .gap_1()
-            .w(px(280.))
-            .flex_shrink_0()
-            .p_3()
-            .overflow_y_scroll();
+        let mut list =
+            div().id("access-devices").flex().flex_col().gap_1().w(px(280.)).flex_shrink_0().p_3().overflow_y_scroll();
         for d in &devices {
             let line = if d.blocked {
-                Label::new("Blocked")
-                    .text_sm()
-                    .text_color(palette::danger())
+                Label::new("Blocked").text_sm().text_color(palette::danger())
             } else if d.custom {
                 muted_line(d.rules.as_ref().map(summary).unwrap_or_default(), muted)
             } else {
@@ -340,23 +291,8 @@ impl AccessView {
             .flex()
             .flex_row()
             .size_full()
-            .child(
-                div()
-                    .h_full()
-                    .border_r_1()
-                    .border_color(theme.border)
-                    .child(list),
-            )
-            .child(
-                div()
-                    .id("access-device-detail")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .p_6()
-                    .child(detail),
-            )
+            .child(div().h_full().border_r_1().border_color(theme.border).child(list))
+            .child(div().id("access-device-detail").flex_1().min_w_0().h_full().overflow_y_scroll().p_6().child(detail))
             .into_any_element()
     }
 
@@ -372,13 +308,12 @@ impl AccessView {
         // Name, presence, own rules or the defaults.
         let reset = d.custom.then(|| {
             let n = d.npub.clone();
-            Button::new("access-use-defaults")
-                .label("Use the defaults")
-                .compact()
-                .on_click(cx.listener(move |this, _, _, cx| {
+            Button::new("access-use-defaults").label("Use the defaults").compact().on_click(cx.listener(
+                move |this, _, _, cx| {
                     let n = n.clone();
                     this.session.update(cx, |s, cx| s.reset_access(n, cx));
-                }))
+                },
+            ))
         });
         out = out.child(
             div()
@@ -396,14 +331,7 @@ impl AccessView {
                         .child(Label::new(d.name.clone()).font_weight(FontWeight::SEMIBOLD))
                         .child(muted_line(d.presence.clone(), muted)),
                 )
-                .child(muted_line(
-                    if d.custom {
-                        "Own rules"
-                    } else {
-                        "Follows the defaults"
-                    },
-                    muted,
-                ))
+                .child(muted_line(if d.custom { "Own rules" } else { "Follows the defaults" }, muted))
                 .children(reset),
         );
 
@@ -438,29 +366,17 @@ impl AccessView {
         let mut rows = Vec::new();
         for group in GROUPS {
             let (title, what, icon) = group_title(group);
-            let what =
-                if group == AccessGroup::Services && rule_of(&rules, group) == AccessRule::Deny {
-                    format!("{} can use none of this computer's services", d.name)
-                } else {
-                    what.to_string()
-                };
+            let what = if group == AccessGroup::Services && rule_of(&rules, group) == AccessRule::Deny {
+                format!("{} can use none of this computer's services", d.name)
+            } else {
+                what.to_string()
+            };
             rows.push(
                 crate::ui::row(
-                    Some(
-                        Icon::new(icon)
-                            .with_size(px(16.))
-                            .text_color(muted)
-                            .into_any_element(),
-                    ),
+                    Some(Icon::new(icon).with_size(px(16.)).text_color(muted).into_any_element()),
                     Label::new(title),
                     Some(muted_line(what, muted)),
-                    self.rule_picker(
-                        Some(d.npub.clone()),
-                        d.name.clone(),
-                        group,
-                        rule_of(&rules, group),
-                        cx,
-                    ),
+                    self.rule_picker(Some(d.npub.clone()), d.name.clone(), group, rule_of(&rules, group), cx),
                 )
                 .into_any_element(),
             );
@@ -482,10 +398,7 @@ impl AccessView {
         let services_on = rule_of(&rules, AccessGroup::Services) == AccessRule::Allow && !blocked;
         let mut rows = Vec::new();
         for svc in services {
-            let rule = service_rules
-                .get(&svc.name)
-                .cloned()
-                .unwrap_or(ServiceAccess::Everyone);
+            let rule = service_rules.get(&svc.name).cloned().unwrap_or(ServiceAccess::Everyone);
             let (checked, editable, note) = match &rule {
                 ServiceAccess::Chosen(v) => (v.contains(&d.npub), true, "Chosen devices"),
                 ServiceAccess::Everyone => (true, false, "Everyone may use it"),
@@ -497,24 +410,20 @@ impl AccessView {
                 .disabled(!editable || !services_on)
                 .on_click(cx.listener(move |this, on: &bool, _, cx| {
                     let (name, npub, on) = (name.clone(), npub.clone(), *on);
-                    this.session
-                        .update(cx, |s, cx| s.choose_for_service(name, npub, on, cx));
+                    this.session.update(cx, |s, cx| s.choose_for_service(name, npub, on, cx));
                 }));
             let detail = format!("{}. {note}", kind_detail(&svc));
             let change = (!editable).then(|| {
-                Button::new(SharedString::from(format!(
-                    "access-svc-change-{}",
-                    svc.name
-                )))
-                .label("Change on Services")
-                .compact()
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.session.update(cx, |s, cx| {
-                        s.control.page = AccessPage::Services;
-                        cx.notify();
-                    });
-                }))
+                Button::new(SharedString::from(format!("access-svc-change-{}", svc.name)))
+                    .label("Change on Services")
+                    .compact()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.session.update(cx, |s, cx| {
+                            s.control.page = AccessPage::Services;
+                            cx.notify();
+                        });
+                    }))
             });
             rows.push(
                 crate::ui::row(
@@ -575,10 +484,7 @@ impl AccessView {
                 muted,
             ));
         for svc in services {
-            let rule = rules
-                .get(&svc.name)
-                .cloned()
-                .unwrap_or(ServiceAccess::Everyone);
+            let rule = rules.get(&svc.name).cloned().unwrap_or(ServiceAccess::Everyone);
             let (session_a, session_b) = (self.session.clone(), self.session.clone());
             let (name_a, name_b) = (svc.name.clone(), svc.name.clone());
             let (picker, chips) = crate::ui::service_access_picker(
@@ -597,19 +503,10 @@ impl AccessView {
                 },
             );
             let detail = kind_detail(&svc);
-            let icon = if svc.kind == ServiceKind::Web {
-                IconName::Globe
-            } else {
-                IconName::Database
-            };
+            let icon = if svc.kind == ServiceKind::Web { IconName::Globe } else { IconName::Database };
             let mut rows = vec![
                 crate::ui::row(
-                    Some(
-                        Icon::new(icon)
-                            .with_size(px(16.))
-                            .text_color(muted)
-                            .into_any_element(),
-                    ),
+                    Some(Icon::new(icon).with_size(px(16.)).text_color(muted).into_any_element()),
                     Label::new(svc.name.clone()).font_weight(FontWeight::MEDIUM),
                     Some(muted_line(detail, muted)),
                     picker,
@@ -622,10 +519,7 @@ impl AccessView {
                     chips = chips.child(muted_line("No other devices yet.", muted));
                 }
                 if matches!(&rule, ServiceAccess::Chosen(c) if c.is_empty()) && !devices.is_empty() {
-                    chips = chips.child(muted_line(
-                        "Nobody chosen yet, so nobody can use it.",
-                        muted,
-                    ));
+                    chips = chips.child(muted_line("Nobody chosen yet, so nobody can use it.", muted));
                 }
                 rows.push(chips.into_any_element());
             }
@@ -648,35 +542,16 @@ impl AccessView {
                 .control
                 .asks
                 .iter()
-                .map(|a| {
-                    (
-                        a.id,
-                        s.peer_name(&a.peer),
-                        a.group,
-                        a.asked.elapsed().as_secs(),
-                    )
-                })
+                .map(|a| (a.id, s.peer_name(&a.peer), a.group, a.asked.elapsed().as_secs()))
                 .collect();
             let open: Vec<_> = s
                 .control
                 .open
                 .iter()
-                .map(|o| {
-                    (
-                        o.id,
-                        s.peer_name(&o.peer),
-                        o.group,
-                        o.service.clone(),
-                        o.secs,
-                    )
-                })
+                .map(|o| (o.id, s.peer_name(&o.peer), o.group, o.service.clone(), o.secs))
                 .collect();
-            let hosted: Vec<_> = s
-                .control
-                .hosted
-                .iter()
-                .map(|h| (h.id, s.peer_name(&h.peer), h.started.elapsed().as_secs()))
-                .collect();
+            let hosted: Vec<_> =
+                s.control.hosted.iter().map(|h| (h.id, s.peer_name(&h.peer), h.started.elapsed().as_secs())).collect();
             let refusals: Vec<_> = s
                 .control
                 .refusals
@@ -694,12 +569,8 @@ impl AccessView {
                     )
                 })
                 .collect();
-            let recent: Vec<_> = s
-                .control
-                .recent
-                .iter()
-                .map(|e| (s.peer_name(&e.peer), e.secs, e.ended.elapsed().as_secs()))
-                .collect();
+            let recent: Vec<_> =
+                s.control.recent.iter().map(|e| (s.peer_name(&e.peer), e.secs, e.ended.elapsed().as_secs())).collect();
             (asks, open, hosted, refusals, recent)
         };
         let mut out = div().flex().flex_col().gap_5().w_full();
@@ -714,12 +585,11 @@ impl AccessView {
                     AccessGroup::Send => format!("{who} wants to send something"),
                 };
                 let answer = |label: &'static str, a: AccessAnswer, cx: &mut Context<Self>| {
-                    Button::new(SharedString::from(format!("act-{id}-{label}")))
-                        .label(label)
-                        .compact()
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    Button::new(SharedString::from(format!("act-{id}-{label}"))).label(label).compact().on_click(
+                        cx.listener(move |this, _, _, cx| {
                             this.session.update(cx, |s, cx| s.answer_access(id, a, cx));
-                        }))
+                        }),
+                    )
                 };
                 let buttons = div()
                     .flex()
@@ -738,13 +608,11 @@ impl AccessView {
                     .into_any_element(),
                 );
             }
-            out = out.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(section("Waiting", muted))
-                    .child(crate::ui::card(rows, border, Some(surface))),
-            );
+            out = out.child(div().flex().flex_col().child(section("Waiting", muted)).child(crate::ui::card(
+                rows,
+                border,
+                Some(surface),
+            )));
         }
 
         // Open now.
@@ -759,17 +627,12 @@ impl AccessView {
                 .label("Disconnect")
                 .compact()
                 .danger()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.session.update(cx, |s, cx| s.disconnect_stream(id, cx))
-                }));
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.session.update(cx, |s, cx| s.disconnect_stream(id, cx))),
+                );
             rows.push(
-                crate::ui::row(
-                    None,
-                    Label::new(what),
-                    Some(muted_line(format!("For {}", span(secs)), muted)),
-                    end,
-                )
-                .into_any_element(),
+                crate::ui::row(None, Label::new(what), Some(muted_line(format!("For {}", span(secs)), muted)), end)
+                    .into_any_element(),
             );
         }
         for (id, who, secs) in hosted {
@@ -777,9 +640,7 @@ impl AccessView {
                 .label("End")
                 .compact()
                 .danger()
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.session.update(cx, |s, cx| s.end_hosted(id, cx))
-                }));
+                .on_click(cx.listener(move |this, _, _, cx| this.session.update(cx, |s, cx| s.end_hosted(id, cx))));
             rows.push(
                 crate::ui::row(
                     None,
@@ -795,9 +656,7 @@ impl AccessView {
             .ghost()
             .xsmall()
             .tooltip("Refresh")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.session.update(cx, |s, cx| s.refresh_activity(cx))
-            }));
+            .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |s, cx| s.refresh_activity(cx))));
         let open_body = if rows.is_empty() {
             muted_line("Nothing is open right now.", muted).into_any_element()
         } else {
@@ -807,14 +666,7 @@ impl AccessView {
             div()
                 .flex()
                 .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .child(section("Open now", muted).flex_1())
-                        .child(refresh),
-                )
+                .child(div().flex().flex_row().items_center().child(section("Open now", muted).flex_1()).child(refresh))
                 .child(open_body),
         );
 
@@ -827,11 +679,7 @@ impl AccessView {
                 (AccessGroup::Services, None) => "services".into(),
                 (AccessGroup::Control, None) => "terminal".into(),
             };
-            let times = if *count == 1 {
-                "once".to_string()
-            } else {
-                format!("{count} times")
-            };
+            let times = if *count == 1 { "once".to_string() } else { format!("{count} times") };
             let why = if *blocked { " Blocked." } else { "" };
             let npub = npub.clone();
             // A device no longer in the mesh has no rules to open.
@@ -842,9 +690,7 @@ impl AccessView {
                     .ghost()
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let npub = npub.clone();
-                        this.session.update(cx, |s, cx| {
-                            s.open_access(AccessPage::Devices, Some(npub), cx)
-                        });
+                        this.session.update(cx, |s, cx| s.open_access(AccessPage::Devices, Some(npub), cx));
                     }))
             });
             rows.push(
@@ -858,13 +704,9 @@ impl AccessView {
             );
         }
         let clear = (!refusals.is_empty()).then(|| {
-            Button::new("refusals-clear")
-                .label("Clear")
-                .compact()
-                .ghost()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.session.update(cx, |s, cx| s.clear_refusals(cx));
-                }))
+            Button::new("refusals-clear").label("Clear").compact().ghost().on_click(cx.listener(|this, _, _, cx| {
+                this.session.update(cx, |s, cx| s.clear_refusals(cx));
+            }))
         });
         let refused_body = if rows.is_empty() {
             muted_line("Nothing refused in the last 7 days.", muted).into_any_element()
@@ -901,11 +743,11 @@ impl AccessView {
                 })
                 .collect();
             out = out.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(section("Recent terminal sessions", muted))
-                    .child(crate::ui::card(rows, border, Some(surface))),
+                div().flex().flex_col().child(section("Recent terminal sessions", muted)).child(crate::ui::card(
+                    rows,
+                    border,
+                    Some(surface),
+                )),
             );
         }
         out = out.child(muted_line(
@@ -922,16 +764,8 @@ impl AccessView {
             return muted_line("Loading...", muted).into_any_element();
         };
         let devices = self.devices(cx);
-        let follow: Vec<String> = devices
-            .iter()
-            .filter(|d| !d.custom && !d.blocked)
-            .map(|d| d.name.clone())
-            .collect();
-        let own: Vec<String> = devices
-            .iter()
-            .filter(|d| d.custom || d.blocked)
-            .map(|d| d.name.clone())
-            .collect();
+        let follow: Vec<String> = devices.iter().filter(|d| !d.custom && !d.blocked).map(|d| d.name.clone()).collect();
+        let own: Vec<String> = devices.iter().filter(|d| d.custom || d.blocked).map(|d| d.name.clone()).collect();
         let mut intro = match follow.as_slice() {
             [] => "No device follows the defaults right now.".to_string(),
             names => format!("Applies now to {}.", names.join(", ")),
@@ -948,12 +782,7 @@ impl AccessView {
             let (title, what, icon) = group_title(group);
             rows.push(
                 crate::ui::row(
-                    Some(
-                        Icon::new(icon)
-                            .with_size(px(16.))
-                            .text_color(muted)
-                            .into_any_element(),
-                    ),
+                    Some(Icon::new(icon).with_size(px(16.)).text_color(muted).into_any_element()),
                     Label::new(title),
                     Some(muted_line(what, muted)),
                     self.rule_picker(None, String::new(), group, rule_of(&defaults, group), cx),
@@ -966,16 +795,10 @@ impl AccessView {
             .flex_col()
             .gap_3()
             .w_full()
-            .child(
-                Label::new("For devices without rules of their own")
-                    .font_weight(FontWeight::MEDIUM),
-            )
+            .child(Label::new("For devices without rules of their own").font_weight(FontWeight::MEDIUM))
             .child(muted_line(intro, muted))
             .child(crate::ui::card(rows, theme.border, Some(theme.background)))
-            .child(muted_line(
-                "Who may use each service is set on the Services tab.",
-                muted,
-            ))
+            .child(muted_line("Who may use each service is set on the Services tab.", muted))
             .into_any_element()
     }
 }
@@ -1033,13 +856,11 @@ impl Render for AccessView {
             AccessPage::Defaults => self.defaults_tab(cx),
         };
         let padded = page != AccessPage::Devices;
-        div().flex().flex_col().size_full().child(tabs).child(
-            div()
-                .id("access-body")
-                .flex_1()
-                .min_h_0()
-                .when(padded, |d| d.overflow_y_scroll().p_6())
-                .child(body),
-        )
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(tabs)
+            .child(div().id("access-body").flex_1().min_h_0().when(padded, |d| d.overflow_y_scroll().p_6()).child(body))
     }
 }

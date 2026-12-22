@@ -7,19 +7,15 @@
 use gpui_kit::component::label::Label;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{Icon, Sizable as _};
-use gpui_kit::gpui::{div, px, AnyElement, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _};
+use gpui_kit::gpui::{AnyElement, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, div, px};
 use gpui_kit_assets::IconName;
 
 use crate::palette;
-use crate::state::{Session, TransferState, SENT_SHOWN_MS};
+use crate::state::{SENT_SHOWN_MS, Session, TransferState};
 
 /// The strip for sends to `peer`, or `None` when there is nothing to say.
 pub fn send_status(session: &Session, peer: &str, muted: Hsla) -> Option<AnyElement> {
-    let sends: Vec<_> = session
-        .transfers
-        .iter()
-        .filter(|t| t.live && t.outbound && t.peer == peer)
-        .collect();
+    let sends: Vec<_> = session.transfers.iter().filter(|t| t.live && t.outbound && t.peer == peer).collect();
 
     let active: Vec<_> = sends.iter().filter(|t| t.state == TransferState::Active).collect();
     if !active.is_empty() {
@@ -30,31 +26,21 @@ pub fn send_status(session: &Session, peer: &str, muted: Hsla) -> Option<AnyElem
             [one] => one.name.clone(),
             many => format!("{} files", many.len()),
         };
-        let text = if sent == 0 {
-            format!("Sending {what} · connecting")
-        } else {
-            format!("Sending {what} · {pct:.0}%")
-        };
+        let text =
+            if sent == 0 { format!("Sending {what} · connecting") } else { format!("Sending {what} · {pct:.0}%") };
         return Some(
             div()
                 .flex()
                 .flex_col()
                 .gap_1()
                 .child(Label::new(text).text_xs().truncate().text_color(muted))
-                .child(
-                    Progress::new(SharedString::from(format!("send-{peer}")))
-                        .xsmall()
-                        .value(pct)
-                        .loading(sent == 0),
-                )
+                .child(Progress::new(SharedString::from(format!("send-{peer}"))).xsmall().value(pct).loading(sent == 0))
                 .into_any_element(),
         );
     }
 
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
+    let now =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
     let just_sent = sends.iter().rev().find(|t| {
         t.state == TransferState::Done && t.ended_at_ms.is_some_and(|at| now.saturating_sub(at) < SENT_SHOWN_MS)
     })?;

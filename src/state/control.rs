@@ -95,12 +95,8 @@ pub enum AccessPage {
 }
 
 impl AccessPage {
-    pub const ALL: [AccessPage; 4] = [
-        AccessPage::Devices,
-        AccessPage::Services,
-        AccessPage::Activity,
-        AccessPage::Defaults,
-    ];
+    pub const ALL: [AccessPage; 4] =
+        [AccessPage::Devices, AccessPage::Services, AccessPage::Activity, AccessPage::Defaults];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -165,7 +161,8 @@ impl Session {
         // Terminal windows on members: their sessions were the old
         // client's, and the next one reuses the ids.
         for v in std::mem::take(&mut self.control.viewers) {
-            let _ = v.view.update(cx, |v, cx| v.ended("The connection was lost: this computer went offline.".into(), cx));
+            let _ =
+                v.view.update(cx, |v, cx| v.ended("The connection was lost: this computer went offline.".into(), cx));
         }
         self.control.early_output.clear();
         self.control.early_exit.clear();
@@ -177,20 +174,15 @@ impl Session {
 
     /// Reload rules, blocks, service rules, Activity and STUN servers.
     pub fn refresh_access(&mut self, cx: &mut Context<Self>) {
-        let npubs: Vec<String> = self.roster.iter().map(|d| d.npub.clone()).filter(|n| Some(n) != self.my_npub.as_ref()).collect();
+        let npubs: Vec<String> =
+            self.roster.iter().map(|d| d.npub.clone()).filter(|n| Some(n) != self.my_npub.as_ref()).collect();
         self.on_client(
             cx,
             move |client| {
                 let defaults = client.access_defaults();
-                let rules: BTreeMap<String, AccessRules> = npubs
-                    .iter()
-                    .filter_map(|n| client.access_of(n).ok().map(|r| (n.clone(), r)))
-                    .collect();
-                let custom: BTreeSet<String> = client
-                    .access_devices()
-                    .into_iter()
-                    .map(|(n, _)| n)
-                    .collect();
+                let rules: BTreeMap<String, AccessRules> =
+                    npubs.iter().filter_map(|n| client.access_of(n).ok().map(|r| (n.clone(), r))).collect();
+                let custom: BTreeSet<String> = client.access_devices().into_iter().map(|(n, _)| n).collect();
                 let blocked: BTreeSet<String> = client.blocked().into_iter().collect();
                 let services: BTreeMap<String, ServiceAccess> = client
                     .services()
@@ -198,15 +190,7 @@ impl Session {
                     .filter_map(|s| client.service_access(&s.name).ok().map(|r| (s.name, r)))
                     .collect();
                 let activity = (client.access_refusals(), client.open_streams());
-                (
-                    defaults,
-                    rules,
-                    custom,
-                    blocked,
-                    services,
-                    activity,
-                    client.mesh_stun(),
-                )
+                (defaults, rules, custom, blocked, services, activity, client.mesh_stun())
             },
             |s, (defaults, rules, custom, blocked, services, (refusals, open), stun), _| {
                 s.control.defaults = Some(defaults);
@@ -235,12 +219,7 @@ impl Session {
     }
 
     /// Open the Access page at `page`, on `device` for the Devices tab.
-    pub fn open_access(
-        &mut self,
-        page: AccessPage,
-        device: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn open_access(&mut self, page: AccessPage, device: Option<String>, cx: &mut Context<Self>) {
         self.control.page = page;
         if device.is_some() {
             self.control.selected = device;
@@ -263,15 +242,8 @@ impl Session {
     }
 
     /// Set who may use one of this computer's services.
-    pub fn set_service_access(
-        &mut self,
-        name: String,
-        access: ServiceAccess,
-        cx: &mut Context<Self>,
-    ) {
-        self.control
-            .service_rules
-            .insert(name.clone(), access.clone());
+    pub fn set_service_access(&mut self, name: String, access: ServiceAccess, cx: &mut Context<Self>) {
+        self.control.service_rules.insert(name.clone(), access.clone());
         cx.notify();
         self.on_client(
             cx,
@@ -286,13 +258,7 @@ impl Session {
     }
 
     /// Give or take one member's use of a service set to chosen devices.
-    pub fn choose_for_service(
-        &mut self,
-        name: String,
-        member: String,
-        chosen: bool,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn choose_for_service(&mut self, name: String, member: String, chosen: bool, cx: &mut Context<Self>) {
         // Shown at once; the client (choose_service_device, the merge the
         // CLI's expose allow and deny use too) has the last word.
         if let Some(ServiceAccess::Chosen(v)) = self.control.service_rules.get_mut(&name) {
@@ -318,11 +284,7 @@ impl Session {
     pub fn disconnect_stream(&mut self, id: u64, cx: &mut Context<Self>) {
         self.control.open.retain(|o| o.id != id);
         cx.notify();
-        self.on_client(
-            cx,
-            move |c| c.disconnect(id),
-            |s, _, cx| s.refresh_activity(cx),
-        );
+        self.on_client(cx, move |c| c.disconnect(id), |s, _, cx| s.refresh_activity(cx));
     }
 
     /// Forget Activity's refusals.
@@ -334,7 +296,13 @@ impl Session {
 
     /// Set a rule (`None` member: everyone without their own; `None`
     /// rule: back to the default).
-    pub fn set_access(&mut self, member: Option<String>, group: AccessGroup, rule: Option<AccessRule>, cx: &mut Context<Self>) {
+    pub fn set_access(
+        &mut self,
+        member: Option<String>,
+        group: AccessGroup,
+        rule: Option<AccessRule>,
+        cx: &mut Context<Self>,
+    ) {
         self.on_client(
             cx,
             move |c| c.set_access(member.as_deref(), group, rule),
@@ -405,7 +373,14 @@ impl Session {
     }
 
     /// Start the session for a terminal window, once it knows its size.
-    pub fn start_terminal(&mut self, view: WeakEntity<TerminalView>, peer: String, cols: u16, rows: u16, cx: &mut Context<Self>) {
+    pub fn start_terminal(
+        &mut self,
+        view: WeakEntity<TerminalView>,
+        peer: String,
+        cols: u16,
+        rows: u16,
+        cx: &mut Context<Self>,
+    ) {
         let name = self.peer_name(&peer);
         let Some(client) = self.client.clone() else {
             let _ = view.update(cx, |v, cx| v.ended("This computer isn't connected.".into(), cx));
@@ -506,7 +481,11 @@ impl Session {
                 self.control.recent.insert(0, Ended { peer: peer.clone(), secs, ended: Instant::now() });
                 self.control.recent.truncate(RECENT);
                 if let Some(e) = error {
-                    let msg = format!("{}'s terminal on this computer ended: {}", self.peer_name(&peer), Session::human_reason(&e));
+                    let msg = format!(
+                        "{}'s terminal on this computer ended: {}",
+                        self.peer_name(&peer),
+                        Session::human_reason(&e)
+                    );
                     self.last_error = Some(self.scrub_npubs(&msg));
                 }
             }
@@ -524,7 +503,9 @@ impl Session {
                 let text = match (code, error) {
                     (Some(0), _) => "The session ended.".to_string(),
                     (Some(c), _) => format!("The shell exited with status {c}."),
-                    (None, Some(e)) => self.scrub_npubs(&format!("The connection was lost: {}", Session::human_reason(&e))),
+                    (None, Some(e)) => {
+                        self.scrub_npubs(&format!("The connection was lost: {}", Session::human_reason(&e)))
+                    }
                     (None, None) => "The session ended.".to_string(),
                 };
                 match self.control.viewers.iter().position(|v| v.session == Some(session)) {

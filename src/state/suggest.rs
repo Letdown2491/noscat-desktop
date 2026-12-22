@@ -21,7 +21,8 @@ const DEV_WATCH: Duration = Duration::from_secs(10);
 const NETWORK_WAIT: Duration = Duration::from_secs(4);
 
 /// Programs that run dev servers, and the ports they usually take.
-const DEV_PROGRAMS: &[&str] = &["node", "deno", "bun", "python", "python3", "ruby", "php", "hugo", "zola", "uvicorn", "gunicorn"];
+const DEV_PROGRAMS: &[&str] =
+    &["node", "deno", "bun", "python", "python3", "ruby", "php", "hugo", "zola", "uvicorn", "gunicorn"];
 const DEV_PORTS: &[u16] = &[3000, 3001, 4000, 4200, 4321, 5000, 5173, 5174, 8000, 8080, 8081, 8888];
 
 #[derive(Default)]
@@ -88,10 +89,14 @@ impl Session {
         }
         self.suggest.looking = true;
         cx.notify();
-        self.on_client(cx, |c| c.suggest_network_services(NETWORK_WAIT), |s, found, _| {
-            s.suggest.network = found;
-            s.suggest.looking = false;
-        });
+        self.on_client(
+            cx,
+            |c| c.suggest_network_services(NETWORK_WAIT),
+            |s, found, _| {
+                s.suggest.network = found;
+                s.suggest.looking = false;
+            },
+        );
     }
 
     /// Not now (until the app restarts) or Don't ask again (kept).
@@ -126,22 +131,26 @@ impl Session {
                     if s.main_window.is_none() {
                         return;
                     }
-                    s.on_client(cx, |c| c.suggest_services(false), |s, found, _| {
-                        let dev: Vec<Suggestion> = found.into_iter().filter(dev_server).collect();
-                        let first = s.suggest.seen.is_none();
-                        let seen = s.suggest.seen.get_or_insert_with(HashSet::new);
-                        let mut offers = Vec::new();
-                        for d in dev {
-                            if seen.insert(key(&d)) && !first {
-                                offers.push(d);
+                    s.on_client(
+                        cx,
+                        |c| c.suggest_services(false),
+                        |s, found, _| {
+                            let dev: Vec<Suggestion> = found.into_iter().filter(dev_server).collect();
+                            let first = s.suggest.seen.is_none();
+                            let seen = s.suggest.seen.get_or_insert_with(HashSet::new);
+                            let mut offers = Vec::new();
+                            for d in dev {
+                                if seen.insert(key(&d)) && !first {
+                                    offers.push(d);
+                                }
                             }
-                        }
-                        for d in offers {
-                            if !s.suggestion_hidden(&d) {
-                                s.toasts.push(Toast::DevServer(d));
+                            for d in offers {
+                                if !s.suggestion_hidden(&d) {
+                                    s.toasts.push(Toast::DevServer(d));
+                                }
                             }
-                        }
-                    });
+                        },
+                    );
                 }) else {
                     break;
                 };

@@ -12,11 +12,11 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::{Icon, Selectable as _, Sizable as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, img, px, AnyElement, App, Div, FontWeight, Hsla, Image, ImageFormat, IntoElement,
-    ParentElement as _, SharedString, Styled as _,
+    AnyElement, App, Div, FontWeight, Hsla, Image, ImageFormat, IntoElement, ParentElement as _, SharedString,
+    Styled as _, div, img, px,
 };
-use noscat_client::ServiceAccess;
 use gpui_kit_assets::IconName;
+use noscat_client::ServiceAccess;
 
 /// The Noscat mark (the cat in its mesh) in a circle, as the apps show
 /// it. `noscat.svg`, the launcher icon, is the same art in a rounded
@@ -37,10 +37,7 @@ pub fn page_title(text: impl Into<SharedString>) -> Label {
 /// A section's label: small, semibold, muted, so sections are scannable
 /// without competing with the content.
 pub fn section_label(text: impl Into<SharedString>, muted: Hsla) -> Label {
-    Label::new(text)
-        .text_xs()
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(muted)
+    Label::new(text).text_xs().font_weight(FontWeight::SEMIBOLD).text_color(muted)
 }
 
 /// A name in a list (device, conversation, file): medium weight.
@@ -50,12 +47,7 @@ pub fn name(text: impl Into<SharedString>) -> Label {
 
 /// The empty state every list uses: icon, title, one line, and optionally
 /// the action that fills it.
-pub fn empty_state(
-    icon: IconName,
-    title: impl Into<SharedString>,
-    hint: impl Into<SharedString>,
-    muted: Hsla,
-) -> Div {
+pub fn empty_state(icon: IconName, title: impl Into<SharedString>, hint: impl Into<SharedString>, muted: Hsla) -> Div {
     div()
         .flex()
         .flex_col()
@@ -72,13 +64,7 @@ pub fn empty_state(
 /// A card's frame: rounded and bordered, on `surface` if given. Join's
 /// steps fill it themselves; [`card`] fills it with rows.
 pub fn card_frame(border: Hsla, surface: Option<Hsla>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .rounded(px(10.))
-        .border_1()
-        .border_color(border)
-        .when_some(surface, |d, s| d.bg(s))
+    div().flex().flex_col().rounded(px(10.)).border_1().border_color(border).when_some(surface, |d, s| d.bg(s))
 }
 
 /// A card of rows with a hairline between each two (Settings, Services).
@@ -149,8 +135,11 @@ pub fn service_access_picker(
                 }
             })
     };
-    let (everyone, chosen, nobody) =
-        (pick("Everyone", ServiceAccess::Everyone), pick("Chosen devices", ServiceAccess::Chosen(Vec::new())), pick("Nobody", ServiceAccess::Nobody));
+    let (everyone, chosen, nobody) = (
+        pick("Everyone", ServiceAccess::Everyone),
+        pick("Chosen devices", ServiceAccess::Chosen(Vec::new())),
+        pick("Nobody", ServiceAccess::Nobody),
+    );
     let segments = div().flex().flex_row().p(px(2.)).gap(px(2.)).rounded(px(6.)).border_1().border_color(border);
     let segments = if chosen_first {
         segments.child(chosen).child(everyone).child(nobody)

@@ -22,11 +22,10 @@ use gpui_kit::component::label::Label;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    canvas, div, fill, font, point, px, size, App, AppContext as _, Bounds, ClipboardItem, Context, Entity,
-    FocusHandle, Focusable, FontStyle, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Rgba,
-    ScrollEvent, SharedString, Styled as _, TextAlign, TextRun, TitlebarOptions, UnderlineStyle, Window,
-    WindowBounds, WindowOptions,
+    App, AppContext as _, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, FontStyle, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, Rgba, ScrollEvent, SharedString, Styled as _, TextAlign, TextRun,
+    TitlebarOptions, UnderlineStyle, Window, WindowBounds, WindowOptions, canvas, div, fill, font, point, px, size,
 };
 use noscat_client::TerminalHandle;
 
@@ -67,10 +66,10 @@ struct Listener(Arc<Mutex<Vec<TermEvent>>>);
 
 impl EventListener for Listener {
     fn send_event(&self, event: TermEvent) {
-        if matches!(event, TermEvent::PtyWrite(_) | TermEvent::Title(_) | TermEvent::ResetTitle) {
-            if let Ok(mut q) = self.0.lock() {
-                q.push(event);
-            }
+        if matches!(event, TermEvent::PtyWrite(_) | TermEvent::Title(_) | TermEvent::ResetTitle)
+            && let Ok(mut q) = self.0.lock()
+        {
+            q.push(event);
         }
     }
 }
@@ -431,11 +430,14 @@ impl Render for TerminalView {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_down(MouseButton::Middle, cx.listener(|this, _, window, cx| {
-                window.focus(&this.focus, cx);
-                #[cfg(target_os = "linux")]
-                this.paste(cx.read_from_primary());
-            }))
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(|this, _, window, cx| {
+                    window.focus(&this.focus, cx);
+                    #[cfg(target_os = "linux")]
+                    this.paste(cx.read_from_primary());
+                }),
+            )
             .child(grid)
             .when_some(overlay, |d, o| {
                 d.child(div().absolute().inset_0().flex().items_center().justify_center().child(o))
@@ -455,8 +457,13 @@ const ANSI: [u32; 16] = [
 ];
 
 fn rgb(hex: u32) -> Hsla {
-    Rgba { r: ((hex >> 16) & 0xff) as f32 / 255., g: ((hex >> 8) & 0xff) as f32 / 255., b: (hex & 0xff) as f32 / 255., a: 1. }
-        .into()
+    Rgba {
+        r: ((hex >> 16) & 0xff) as f32 / 255.,
+        g: ((hex >> 8) & 0xff) as f32 / 255.,
+        b: (hex & 0xff) as f32 / 255.,
+        a: 1.,
+    }
+    .into()
 }
 
 fn from_rgb(c: Rgb) -> Hsla {
@@ -505,12 +512,17 @@ fn color(c: Color, colors: &alacritty_terminal::term::color::Colors, fg: bool) -
 
 /// The visible rows as text, style runs and background spans, plus the
 /// cursor cell when it is on screen.
-fn snapshot(term: &Term<Listener>, base: &gpui_kit::gpui::Font, default_bg: Hsla) -> (Vec<Row>, Option<(usize, usize)>) {
+fn snapshot(
+    term: &Term<Listener>,
+    base: &gpui_kit::gpui::Font,
+    default_bg: Hsla,
+) -> (Vec<Row>, Option<(usize, usize)>) {
     let content = term.renderable_content();
     let offset = content.display_offset as i32;
     let rows_n = term.screen_lines();
     let cols_n = term.columns();
-    let mut rows: Vec<Row> = (0..rows_n).map(|_| Row { text: String::new(), runs: Vec::new(), backgrounds: Vec::new() }).collect();
+    let mut rows: Vec<Row> =
+        (0..rows_n).map(|_| Row { text: String::new(), runs: Vec::new(), backgrounds: Vec::new() }).collect();
     let mut cols_done = vec![0usize; rows_n];
     let colors = content.colors;
     let selection = content.selection;
@@ -555,7 +567,11 @@ fn snapshot(term: &Term<Listener>, base: &gpui_kit::gpui::Font, default_bg: Hsla
         if flags.contains(Flags::ITALIC) {
             f.style = FontStyle::Italic;
         }
-        let underline = flags.contains(Flags::UNDERLINE).then_some(UnderlineStyle { thickness: px(1.), color: Some(fg), wavy: false });
+        let underline = flags.contains(Flags::UNDERLINE).then_some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(fg),
+            wavy: false,
+        });
         push(row, ch, f, fg, underline);
         if bg != default_bg {
             match row.backgrounds.last_mut() {
@@ -589,11 +605,13 @@ fn cell_at(pos: Point<Pixels>, cell: (Pixels, Pixels), grid: GridSize, offset: u
 fn push(row: &mut Row, ch: char, f: gpui_kit::gpui::Font, fg: Hsla, underline: Option<UnderlineStyle>) {
     let len = ch.len_utf8();
     row.text.push(ch);
-    if let Some(last) = row.runs.last_mut() {
-        if last.font == f && last.color == fg && last.underline == underline {
-            last.len += len;
-            return;
-        }
+    if let Some(last) = row.runs.last_mut()
+        && last.font == f
+        && last.color == fg
+        && last.underline == underline
+    {
+        last.len += len;
+        return;
     }
     row.runs.push(TextRun { len, font: f, color: fg, background_color: None, underline, strikethrough: None });
 }
@@ -624,8 +642,22 @@ fn key_bytes(ks: &gpui_kit::gpui::Keystroke, mode: TermMode) -> Option<Vec<u8>> 
     };
     let bytes = match ks.key.as_str() {
         "enter" => b"\r".to_vec(),
-        "backspace" => if m.control { vec![0x08] } else if m.alt { vec![0x1b, 0x7f] } else { vec![0x7f] },
-        "tab" => if m.shift { b"\x1b[Z".to_vec() } else { b"\t".to_vec() },
+        "backspace" => {
+            if m.control {
+                vec![0x08]
+            } else if m.alt {
+                vec![0x1b, 0x7f]
+            } else {
+                vec![0x7f]
+            }
+        }
+        "tab" => {
+            if m.shift {
+                b"\x1b[Z".to_vec()
+            } else {
+                b"\t".to_vec()
+            }
+        }
         "escape" => vec![0x1b],
         "up" => cursor_key('A'),
         "down" => cursor_key('B'),

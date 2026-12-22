@@ -5,7 +5,6 @@ mod clipboard;
 mod keystore;
 mod mesh;
 mod palette;
-mod ui;
 mod paths;
 mod state;
 mod timefmt;
@@ -14,6 +13,7 @@ mod tray;
 #[cfg(not(freedesktop))]
 #[path = "tray_none.rs"]
 mod tray;
+mod ui;
 mod views;
 
 /// The name people see (launcher, window, tray, notifications). The
@@ -23,9 +23,7 @@ pub const APP_NAME: &str = "Noscat";
 /// docks and launchers match the window to the entry and its icon.
 pub const APP_ID: &str = "noscat-desktop";
 
-use gpui_kit::gpui::{
-    px, AppContext as _, QuitMode, TitlebarOptions, WindowBounds, WindowOptions,
-};
+use gpui_kit::gpui::{AppContext as _, QuitMode, TitlebarOptions, WindowBounds, WindowOptions, px};
 
 fn main() {
     // RUST_LOG turns on the client's logs (on stderr), for diagnosing a
@@ -54,12 +52,10 @@ fn main() {
             state::apply_theme(settings.theme, None, cx);
 
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(
-                    gpui_kit::gpui::Bounds {
-                        origin: gpui_kit::gpui::Point::new(px(0.), px(0.)),
-                        size: gpui_kit::gpui::Size::new(px(960.), px(680.)),
-                    },
-                )),
+                window_bounds: Some(WindowBounds::Windowed(gpui_kit::gpui::Bounds {
+                    origin: gpui_kit::gpui::Point::new(px(0.), px(0.)),
+                    size: gpui_kit::gpui::Size::new(px(960.), px(680.)),
+                })),
                 // Below this the tab layout and chat bubbles crush.
                 window_min_size: Some(gpui_kit::gpui::Size::new(px(720.), px(480.))),
                 titlebar: Some(TitlebarOptions {
@@ -73,10 +69,8 @@ fn main() {
 
             tray::init(cx);
 
-            gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| views::root_view(window, cx))
-            })
-            .expect("failed to open window");
+            gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| views::root_view(window, cx)))
+                .expect("failed to open window");
 
             // Closing the window is not an exit while there is a tray (the
             // node keeps running like the Android foreground service; the

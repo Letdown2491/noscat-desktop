@@ -5,19 +5,17 @@
 //! show under their presence (0.8.0). Join requests
 //! sit on top. Files dropped on a row are sent to that device.
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
-use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, WindowExt as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, img, px, AnyElement, ClipboardItem, Context, Entity, ExternalPaths,
-    InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window,
+    AnyElement, ClipboardItem, Context, Entity, ExternalPaths, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
 };
 use gpui_kit_assets::IconName;
 
@@ -34,21 +32,17 @@ const UNREACHABLE_HELP: &str = "Online but unreachable. Fix: Settings > Reachabl
 /// The device avatar: its initial on its own color, with the presence dot
 /// pinned to the edge.
 pub fn avatar(id: &str, name: &str, dot: Presence, ring: gpui_kit::gpui::Hsla) -> impl IntoElement {
-    div()
-        .relative()
-        .flex_shrink_0()
-        .child(crate::ui::initial_circle(id, name, 36.))
-        .child(
-            div()
-                .absolute()
-                .bottom_0()
-                .right_0()
-                .rounded_full()
-                .size(px(10.))
-                .border_2()
-                .border_color(ring)
-                .bg(dot.color()),
-        )
+    div().relative().flex_shrink_0().child(crate::ui::initial_circle(id, name, 36.)).child(
+        div()
+            .absolute()
+            .bottom_0()
+            .right_0()
+            .rounded_full()
+            .size(px(10.))
+            .border_2()
+            .border_color(ring)
+            .bg(dot.color()),
+    )
 }
 
 /// Invite a device: this computer's pairing code as a QR in a dialog,
@@ -59,7 +53,8 @@ pub fn open_pairing_dialog(session: &Entity<Session>, window: &mut Window, cx: &
     let session = session.clone();
     window.open_dialog(cx, move |dialog, _, cx| {
         let muted = cx.theme().muted_foreground;
-        let shown = session.read(cx).pairing_uri.clone().and_then(|c| crate::views::join::qr_image(&c).map(|qr| (c, qr)));
+        let shown =
+            session.read(cx).pairing_uri.clone().and_then(|c| crate::views::join::qr_image(&c).map(|qr| (c, qr)));
         let Some((code, qr)) = shown else {
             return dialog
                 .title("Invite a device")
@@ -81,15 +76,12 @@ pub fn open_pairing_dialog(session: &Entity<Session>, window: &mut Window, cx: &
                     .text_color(muted),
                 )
                 .child(div().rounded(px(8.)).overflow_hidden().child(img(qr).size(px(220.))))
-                .child(
-                    Button::new("copy-pairing")
-                        .icon(IconName::Copy)
-                        .label("Copy pairing code")
-                        .on_click(move |_, window, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                            window.push_notification(Notification::success("Pairing code copied"), cx);
-                        }),
-                ),
+                .child(Button::new("copy-pairing").icon(IconName::Copy).label("Copy pairing code").on_click(
+                    move |_, window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                        window.push_notification(Notification::success("Pairing code copied"), cx);
+                    },
+                )),
         )
     });
 }
@@ -103,10 +95,7 @@ pub struct DevicesView {
 
 impl DevicesView {
     pub fn new(session: Entity<Session>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
-        Self {
-            session,
-            clip: None,
-        }
+        Self { session, clip: None }
     }
 
     /// Close the inline editors (Escape, or another action on a row).
@@ -192,7 +181,11 @@ impl DevicesView {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(Label::new("Approve only if its screen shows").text_sm().text_color(theme.muted_foreground))
+                            .child(
+                                Label::new("Approve only if its screen shows")
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground),
+                            )
                             .child(Label::new(r.code.clone()).font_weight(gpui_kit::gpui::FontWeight::SEMIBOLD)),
                     )
                     .children(short.map(|id| {
@@ -201,14 +194,11 @@ impl DevicesView {
                             .text_color(theme.muted_foreground)
                     })),
             )
-            .child(
-                Button::new(SharedString::from(format!("decline-{}", r.npub)))
-                    .label("Decline")
-                    .compact()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.session.update(cx, |s, cx| s.decline_join(&decline_npub, cx));
-                    })),
-            )
+            .child(Button::new(SharedString::from(format!("decline-{}", r.npub))).label("Decline").compact().on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.session.update(cx, |s, cx| s.decline_join(&decline_npub, cx));
+                }),
+            ))
             .child(
                 Button::new(SharedString::from(format!("approve-{}", r.npub)))
                     .label(if r.approving { "Inviting..." } else { "Approve" })
@@ -235,18 +225,14 @@ impl DevicesView {
             .gap_1()
             .ml_auto()
             .flex_shrink_0()
-            .child(
-                Button::new("self-rename")
-                    .icon(IconName::Pencil)
-                    .ghost()
-                    .tooltip("Rename this computer")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.session.update(cx, |s, cx| {
-                            s.focus_name = true;
-                            s.set_tab(Tab::Settings, cx);
-                        });
-                    })),
-            )
+            .child(Button::new("self-rename").icon(IconName::Pencil).ghost().tooltip("Rename this computer").on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.session.update(cx, |s, cx| {
+                        s.focus_name = true;
+                        s.set_tab(Tab::Settings, cx);
+                    });
+                }),
+            ))
             .child(
                 Button::new("self-expose")
                     .icon(IconName::Server)
@@ -266,10 +252,7 @@ impl DevicesView {
         // member may have changed its mind).
         let (control, refused) = {
             let s = self.session.read(cx);
-            (
-                s.roster.iter().any(|d| d.npub == npub && d.control),
-                s.control.refused.get(npub).cloned(),
-            )
+            (s.roster.iter().any(|d| d.npub == npub && d.control), s.control.refused.get(npub).cloned())
         };
         let terminal = control.then(|| {
             let tip = refused.clone().unwrap_or_else(|| "Open a terminal".to_string());
@@ -369,21 +352,15 @@ impl DevicesView {
                     .flex()
                     .flex_row()
                     .gap_2()
-                    .child(
-                        Button::new("clip-send")
-                            .label("Send")
-                            .primary()
-                            .compact()
-                            .on_click(cx.listener({
-                                let npub = npub.to_string();
-                                let text = text.to_string();
-                                move |this, _, _, cx| {
-                                    this.clip = None;
-                                    this.session.update(cx, |s, cx| s.send_clipboard(&npub, &text, cx));
-                                    cx.notify();
-                                }
-                            })),
-                    )
+                    .child(Button::new("clip-send").label("Send").primary().compact().on_click(cx.listener({
+                        let npub = npub.to_string();
+                        let text = text.to_string();
+                        move |this, _, _, cx| {
+                            this.clip = None;
+                            this.session.update(cx, |s, cx| s.send_clipboard(&npub, &text, cx));
+                            cx.notify();
+                        }
+                    })))
                     .child(
                         Button::new("clip-cancel")
                             .label("Cancel")
@@ -418,12 +395,7 @@ impl Render for DevicesView {
             })
             .collect();
 
-        let mut list = div()
-            .id("devices-list")
-            .flex()
-            .flex_col()
-            .size_full()
-            .overflow_y_scroll();
+        let mut list = div().id("devices-list").flex().flex_col().size_full().overflow_y_scroll();
 
         // Join requests on top: a device that scanned or copied this
         // device's ID asks to be invited.
@@ -447,11 +419,7 @@ impl Render for DevicesView {
         // order puts it there), then everything else. The label says which
         // device is "you" without a chip on the row.
         let section = |title: &'static str| {
-            div()
-                .px_4()
-                .pt_4()
-                .pb_1()
-                .child(crate::ui::section_label(title, theme.muted_foreground))
+            div().px_4().pt_4().pb_1().child(crate::ui::section_label(title, theme.muted_foreground))
         };
         let has_others = roster.iter().any(|d| Some(&d.npub) != my_npub.as_ref());
         let mut others_labeled = false;

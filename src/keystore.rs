@@ -30,12 +30,11 @@ pub fn status() -> Storage {
     STATUS.get().cloned().unwrap_or(Storage::Plain("not initialised".into()))
 }
 
-
 /// Whether the device files on disk are already sealed.
 fn files_sealed() -> bool {
-    ["identity.nsec", "mesh-state.json"].iter().any(|f| {
-        std::fs::read(paths::mesh_dir().join(f)).is_ok_and(|d| noscat_core::fsutil::is_sealed(&d))
-    })
+    ["identity.nsec", "mesh-state.json"]
+        .iter()
+        .any(|f| std::fs::read(paths::mesh_dir().join(f)).is_ok_and(|d| noscat_core::fsutil::is_sealed(&d)))
 }
 
 /// The key from the keyring, created there on first use. `Ok(None)`: the
@@ -48,9 +47,10 @@ fn keyring_key(_create: bool) -> Result<Option<[u8; 32]>, String> {
 
 #[cfg(freedesktop)]
 fn keyring_key(create: bool) -> Result<Option<[u8; 32]>, String> {
-    use secret_service::blocking::SecretService;
     use secret_service::EncryptionType;
-    let attributes = || std::collections::HashMap::from([("application", "noscat-desktop"), ("purpose", "storage-key")]);
+    use secret_service::blocking::SecretService;
+    let attributes =
+        || std::collections::HashMap::from([("application", "noscat-desktop"), ("purpose", "storage-key")]);
     let ss = SecretService::connect(EncryptionType::Dh).map_err(|e| format!("no keyring ({e})"))?;
     let coll = ss.get_default_collection().map_err(|e| format!("no default keyring ({e})"))?;
     coll.ensure_unlocked().map_err(|e| format!("the keyring stayed locked ({e})"))?;

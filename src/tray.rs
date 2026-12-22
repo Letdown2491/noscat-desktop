@@ -49,7 +49,11 @@ impl ksni::Tray for NoscatTray {
     }
 
     fn title(&self) -> String {
-        if self.hosting { format!("{}: a terminal is open on this computer", crate::APP_NAME) } else { crate::APP_NAME.into() }
+        if self.hosting {
+            format!("{}: a terminal is open on this computer", crate::APP_NAME)
+        } else {
+            crate::APP_NAME.into()
+        }
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -70,11 +74,7 @@ impl ksni::Tray for NoscatTray {
         for _ in 0..32 * 32 {
             data.extend_from_slice(&pixel);
         }
-        vec![Icon {
-            width: 32,
-            height: 32,
-            data,
-        }]
+        vec![Icon { width: 32, height: 32, data }]
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -103,26 +103,24 @@ impl ksni::Tray for NoscatTray {
 /// the tray is the way back in.
 pub fn init(cx: &mut App) {
     let (tx, rx) = async_channel::unbounded::<Command>();
-    let _ = std::thread::Builder::new()
-        .name("noscat-tray".into())
-        .spawn(move || {
-            use ksni::blocking::TrayMethods as _;
-            // A missing StatusNotifierWatcher (headless, i3 without a tray,
-            // ...) must not kill the app.
-            match (NoscatTray { tx, hosting: false }).spawn() {
-                Ok(h) => {
-                    let _ = HANDLE.set(h);
-                }
-                Err(e) => eprintln!("tray unavailable: {e}"),
+    let _ = std::thread::Builder::new().name("noscat-tray".into()).spawn(move || {
+        use ksni::blocking::TrayMethods as _;
+        // A missing StatusNotifierWatcher (headless, i3 without a tray,
+        // ...) must not kill the app.
+        match (NoscatTray { tx, hosting: false }).spawn() {
+            Ok(h) => {
+                let _ = HANDLE.set(h);
             }
-        });
+            Err(e) => eprintln!("tray unavailable: {e}"),
+        }
+    });
 
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok(cmd) = rx.recv().await {
             match cmd {
                 Command::Show => show_window(cx),
                 Command::Quit => {
-                    let _ = cx.update(|cx| cx.quit());
+                    cx.update(|cx| cx.quit());
                     break;
                 }
             }
@@ -133,5 +131,5 @@ pub fn init(cx: &mut App) {
 
 /// Activate the main window, or reopen it.
 fn show_window(cx: &mut AsyncApp) {
-    let _ = cx.update(views::show_main_window);
+    cx.update(views::show_main_window);
 }

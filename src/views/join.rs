@@ -12,18 +12,17 @@
 
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, img, px, AppContext as _, ClipboardItem, Context, Div, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, RenderImage,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    AppContext as _, ClipboardItem, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, RenderImage, StatefulInteractiveElement as _, Styled as _, Window, div, img, px,
 };
 use gpui_kit_assets::IconName;
 
@@ -39,7 +38,9 @@ const JOIN_TIMEOUT_SECS: u64 = 120;
 enum Phase {
     Idle,
     /// The join request is out; the member has until the deadline.
-    Waiting { since: Instant },
+    Waiting {
+        since: Instant,
+    },
     /// The wait ran out without an approval: not an error, the member may
     /// just not have seen the request yet.
     TimedOut,
@@ -128,9 +129,7 @@ pub struct JoinView {
 
 impl JoinView {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let code_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Paste the pairing code here")
-        });
+        let code_input = cx.new(|cx| InputState::new(window, cx).placeholder("Paste the pairing code here"));
         // Re-render as the code is typed (the button enables once it
         // parses), and Enter submits.
         cx.subscribe_in(&code_input, window, |this, _, ev: &InputEvent, _, cx| match ev {
@@ -142,15 +141,7 @@ impl JoinView {
             _ => {}
         })
         .detach();
-        Self {
-            session,
-            code_input,
-            phase: Phase::Idle,
-            code: None,
-            error: None,
-            show_cli: false,
-            copied: false,
-        }
+        Self { session, code_input, phase: Phase::Idle, code: None, error: None, show_cli: false, copied: false }
     }
 
     /// Send the join request to the pasted member and wait for its
@@ -315,10 +306,11 @@ impl JoinView {
             .when(!active, |c| c.opacity(0.55))
             .child(step_title(2, "Approve it on that device", cx))
             .child(
-                Label::new(format!(
+                Label::new(
                     "Its Devices page shows a request. Press Approve there only if it shows \
                      the same code as here."
-                ))
+                        .to_string(),
+                )
                 .text_sm()
                 .text_color(theme.muted_foreground),
             )
@@ -358,18 +350,16 @@ impl JoinView {
             Phase::Waiting { since } => {
                 let left = JOIN_TIMEOUT_SECS.saturating_sub(since.elapsed().as_secs());
                 let elapsed_pct = since.elapsed().as_secs_f32() * 100.0 / JOIN_TIMEOUT_SECS as f32;
-                c = c
-                    .child(Progress::new("join-wait").value(elapsed_pct.min(100.0)))
-                    .child(
-                        Label::new(format!(
-                            "Waiting for approval, {}:{:02} left. This computer connects \
+                c = c.child(Progress::new("join-wait").value(elapsed_pct.min(100.0))).child(
+                    Label::new(format!(
+                        "Waiting for approval, {}:{:02} left. This computer connects \
                              by itself once approved.",
-                            left / 60,
-                            left % 60
-                        ))
-                        .text_sm()
-                        .text_color(theme.muted_foreground),
-                    );
+                        left / 60,
+                        left % 60
+                    ))
+                    .text_sm()
+                    .text_color(theme.muted_foreground),
+                );
             }
             Phase::TimedOut => {
                 c = c.child(
@@ -378,11 +368,7 @@ impl JoinView {
                         .flex_row()
                         .items_center()
                         .gap_3()
-                        .child(
-                            Label::new("No approval yet. The request may not have been seen.")
-                                .text_sm()
-                                .flex_1(),
-                        )
+                        .child(Label::new("No approval yet. The request may not have been seen.").text_sm().flex_1())
                         .child(
                             Button::new("keep-waiting")
                                 .label("Keep waiting")
@@ -430,9 +416,9 @@ impl JoinView {
                 .flex_row()
                 .items_center()
                 .gap_5()
-                .children(qr.map(|qr| {
-                    div().flex_shrink_0().rounded(px(6.)).overflow_hidden().child(img(qr).size(px(148.)))
-                }))
+                .children(
+                    qr.map(|qr| div().flex_shrink_0().rounded(px(6.)).overflow_hidden().child(img(qr).size(px(148.)))),
+                )
                 .child(
                     div()
                         .flex()
@@ -533,16 +519,7 @@ impl Render for JoinView {
         let mesh_name = session.settings.mesh_name.clone();
         let theme = cx.theme().clone();
 
-        let column = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_4()
-            .w_full()
-            .max_w(px(560.))
-            .mx_auto()
-            .px_4()
-            .py_10();
+        let column = div().flex().flex_col().items_center().gap_4().w_full().max_w(px(560.)).mx_auto().px_4().py_10();
 
         let column = if has_mesh {
             column.child(self.render_reconnect(starting, mesh_name, cx))
@@ -570,10 +547,6 @@ impl Render for JoinView {
                 .child(cli)
         };
 
-        div()
-            .id("join-flow")
-            .size_full()
-            .overflow_y_scroll()
-            .child(column)
+        div().id("join-flow").size_full().overflow_y_scroll().child(column)
     }
 }

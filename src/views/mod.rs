@@ -7,11 +7,11 @@ pub mod devices;
 pub mod files;
 pub mod join;
 pub mod send_status;
-pub mod settings;
 pub mod services;
+pub mod settings;
 pub mod terminal;
 
-use gpui_kit::gpui::{px, App, AppContext as _, Entity, Global, Window};
+use gpui_kit::gpui::{App, AppContext as _, Entity, Global, Window, px};
 
 use crate::app::NoscatApp;
 use crate::state::Session;
@@ -28,7 +28,7 @@ pub fn shared_session(cx: &mut App) -> Entity<Session> {
     if let Some(existing) = cx.try_global::<SessionGlobal>() {
         return existing.0.clone();
     }
-    let session = cx.new(|cx| Session::new(cx));
+    let session = cx.new(Session::new);
     cx.set_global(SessionGlobal(session.clone()));
     session
 }

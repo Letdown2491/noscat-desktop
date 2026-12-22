@@ -36,7 +36,10 @@ pub fn relay_text(s: &RelayStatus, members: usize, name: impl Fn(&str) -> String
     };
     let waiting: Vec<String> = s.waiting_for.iter().map(|n| name(n)).collect();
     let what = if !waiting.is_empty() {
-        format!("Devices take over as relays once all of them run Noscat 0.11 or newer. Waiting for {}.", list(&waiting))
+        format!(
+            "Devices take over as relays once all of them run Noscat 0.11 or newer. Waiting for {}.",
+            list(&waiting)
+        )
     } else if members < 2 {
         "Devices take over as relays once this mesh has more than one.".into()
     } else if !s.reached {
@@ -62,7 +65,9 @@ pub fn fallback_text(s: &RelayStatus) -> Option<(&'static str, &'static str)> {
             (true, true) => "None of your devices answers right now, so this computer is asking it.",
             (true, false) => "None of your devices answers right now, so this computer is asking them.",
             (false, true) => "Your devices don't need it anymore. It's asked only if none of them answers.",
-            (false, false) => "Your devices don't need these anymore. They're asked only if none of your devices answers.",
+            (false, false) => {
+                "Your devices don't need these anymore. They're asked only if none of your devices answers."
+            }
         },
     ))
 }
@@ -75,7 +80,8 @@ pub fn reach_text(on: bool, roster: &[DeviceEntry], me: Option<&str>, name: impl
         return if roster.iter().find(mine).is_some_and(|d| d.reached) {
             "Confirmed: a device on another network got through to this computer.".into()
         } else {
-            "Not confirmed yet. That takes another device on a different network, such as a phone on mobile data.".into()
+            "Not confirmed yet. That takes another device on a different network, such as a phone on mobile data."
+                .into()
         };
     }
     let others: Vec<&DeviceEntry> = roster.iter().filter(|d| !mine(d) && d.reached).collect();
@@ -83,12 +89,14 @@ pub fn reach_text(on: bool, roster: &[DeviceEntry], me: Option<&str>, name: impl
         return "Lets devices on other networks find each other through this computer. Your mesh has one set up for this, but it isn't confirmed yet.".into();
     }
     match others.as_slice() {
-        [] => "Lets devices on other networks find each other through this computer. Your mesh has no such device yet.".into(),
+        [] => "Lets devices on other networks find each other through this computer. Your mesh has no such device yet."
+            .into(),
         [one] => format!(
             "Lets devices on other networks find each other through this computer. Only {} does that now: with a second one, they stay connected while it is off.",
             name(&one.npub)
         ),
-        _ => "Lets devices on other networks find each other through this computer. Your mesh has enough of these.".into(),
+        _ => "Lets devices on other networks find each other through this computer. Your mesh has enough of these."
+            .into(),
     }
 }
 
@@ -111,7 +119,9 @@ pub fn setup_text(address: Option<&OwnAddress>) -> String {
 /// shows only while servers are set, to take them out.
 pub fn stun_text(s: &RelayStatus, set: bool) -> Option<&'static str> {
     if !s.built_in {
-        Some("How the mesh's devices learn their public address, as ip:port, separated by commas. Shared with every member. Empty: public servers, or none in a private mesh.")
+        Some(
+            "How the mesh's devices learn their public address, as ip:port, separated by commas. Shared with every member. Empty: public servers, or none in a private mesh.",
+        )
     } else {
         set.then_some("No longer needed: your devices tell each other their public address. Clear the field and save to stop using these.")
     }
@@ -176,7 +186,11 @@ mod tests {
     #[test]
     fn the_relays_row_names_who_the_mesh_waits_for() {
         let name = |n: &str| n.to_uppercase();
-        let mut s = RelayStatus { outside: vec!["wss://r".into()], waiting_for: vec!["a".into(), "b".into(), "c".into()], ..Default::default() };
+        let mut s = RelayStatus {
+            outside: vec!["wss://r".into()],
+            waiting_for: vec!["a".into(), "b".into(), "c".into()],
+            ..Default::default()
+        };
         let (value, what) = relay_text(&s, 4, name);
         assert_eq!(value, "1 relay");
         assert!(what.ends_with("Waiting for A, B and C."), "{what}");

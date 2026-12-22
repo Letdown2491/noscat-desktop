@@ -6,16 +6,16 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, px, AnyElement, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_kit_assets::IconName;
 
@@ -32,26 +32,19 @@ fn human_size(bytes: u64) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
+    if unit == 0 { format!("{bytes} B") } else { format!("{value:.1} {}", UNITS[unit]) }
 }
 
 /// An icon for the file's kind, from its extension.
 fn file_icon(name: &str) -> IconName {
-    let ext = Path::new(name)
-        .extension()
-        .map(|e| e.to_string_lossy().to_lowercase())
-        .unwrap_or_default();
+    let ext = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     match ext.as_str() {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "bmp" | "svg" | "tif" | "tiff" => IconName::FileImage,
         "mp4" | "mkv" | "mov" | "webm" | "avi" | "m4v" => IconName::FilePlay,
         "mp3" | "flac" | "ogg" | "opus" | "wav" | "m4a" | "aac" => IconName::FileMusic,
         "zip" | "tar" | "gz" | "tgz" | "xz" | "zst" | "7z" | "rar" | "bz2" => IconName::FileArchive,
-        "rs" | "py" | "js" | "ts" | "go" | "c" | "h" | "cpp" | "java" | "kt" | "sh" | "json" | "toml"
-        | "yaml" | "yml" | "html" | "css" => IconName::FileCode,
+        "rs" | "py" | "js" | "ts" | "go" | "c" | "h" | "cpp" | "java" | "kt" | "sh" | "json" | "toml" | "yaml"
+        | "yml" | "html" | "css" => IconName::FileCode,
         "txt" | "md" | "pdf" | "doc" | "docx" | "odt" | "rtf" | "csv" => IconName::FileText,
         _ => IconName::File,
     }
@@ -106,7 +99,7 @@ fn list_inbox(dir: &Path) -> Vec<InboxFile> {
             Some(InboxFile { path: e.path(), size: meta.len(), at_ms })
         })
         .collect();
-    files.sort_by(|a, b| b.at_ms.cmp(&a.at_ms));
+    files.sort_by_key(|f| std::cmp::Reverse(f.at_ms));
     files
 }
 
@@ -185,7 +178,7 @@ impl FilesView {
 /// reads calm and only problems stand out. Active transfers show their
 /// percentage (the bar under the row shows the rest).
 fn state_badge(t: &Transfer, muted: Hsla) -> Div {
-    let pct = if t.total > 0 { t.sent * 100 / t.total } else { 0 };
+    let pct = (t.sent * 100).checked_div(t.total).unwrap_or(0);
     let (icon, color, word): (Option<IconName>, Hsla, String) = match t.state {
         TransferState::Active if t.sent == 0 => (None, muted, "Connecting".into()),
         TransferState::Active => (None, muted, format!("{pct}%")),
@@ -336,12 +329,7 @@ impl FilesView {
             .py_3()
             .border_b_1()
             .border_color(theme.border)
-            .child(
-                Icon::new(file_icon(name))
-                    .with_size(px(20.))
-                    .flex_shrink_0()
-                    .text_color(theme.muted_foreground),
-            )
+            .child(Icon::new(file_icon(name)).with_size(px(20.)).flex_shrink_0().text_color(theme.muted_foreground))
             .child(body)
     }
 
@@ -376,11 +364,7 @@ impl FilesView {
             // Determinate once bytes move; a sweeping bar while it connects.
             .when(active, |s| {
                 let pct = if t.total > 0 { t.sent as f32 * 100.0 / t.total as f32 } else { 0.0 };
-                s.child(
-                    Progress::new(SharedString::from(format!("progress-{index}")))
-                        .value(pct)
-                        .loading(t.sent == 0),
-                )
+                s.child(Progress::new(SharedString::from(format!("progress-{index}"))).value(pct).loading(t.sent == 0))
             });
 
         let actions = div()
@@ -419,8 +403,12 @@ impl FilesView {
                 )
             });
 
-        self.row(&t.name, div().flex().flex_row().items_center().gap_3().flex_1().min_w_0().child(body).child(actions), cx)
-            .into_any_element()
+        self.row(
+            &t.name,
+            div().flex().flex_row().items_center().gap_3().flex_1().min_w_0().child(body).child(actions),
+            cx,
+        )
+        .into_any_element()
     }
 
     /// A file in the inbox: open it, or delete it (asks first).
@@ -468,11 +456,8 @@ impl FilesView {
             )
             .child(if confirming {
                 // The second click confirms; the label says what it does.
-                Button::new(SharedString::from(format!("delete-{n}")))
-                    .label("Delete file")
-                    .danger()
-                    .compact()
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                Button::new(SharedString::from(format!("delete-{n}"))).label("Delete file").danger().compact().on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.confirm_delete = None;
                         // Gone from the list now; the disk catches up off
                         // the UI thread, then the listing is read again.
@@ -487,7 +472,8 @@ impl FilesView {
                         })
                         .detach();
                         cx.notify();
-                    }))
+                    }),
+                )
             } else {
                 Button::new(SharedString::from(format!("delete-{n}")))
                     .icon(IconName::Trash)
@@ -500,18 +486,19 @@ impl FilesView {
                     }))
             });
 
-        self.row(&name, div().flex().flex_row().items_center().gap_3().flex_1().min_w_0().child(body).child(actions), cx)
-            .into_any_element()
+        self.row(
+            &name,
+            div().flex().flex_row().items_center().gap_3().flex_1().min_w_0().child(body).child(actions),
+            cx,
+        )
+        .into_any_element()
     }
 
     /// Record a speed sample for every active transfer and forget the
     /// finished ones.
     fn sample_rates(&mut self, transfers: &[Transfer]) {
         let now = Instant::now();
-        let active: Vec<&Transfer> = transfers
-            .iter()
-            .filter(|t| t.live && t.state == TransferState::Active)
-            .collect();
+        let active: Vec<&Transfer> = transfers.iter().filter(|t| t.live && t.state == TransferState::Active).collect();
         self.rates.retain(|key, _| active.iter().any(|t| (t.outbound, t.id) == *key));
         for t in active {
             let rate = self.rates.entry((t.outbound, t.id)).or_insert(Rate { bytes: t.sent, at: now, speed: 0.0 });

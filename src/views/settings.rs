@@ -7,16 +7,16 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, px, AnyElement, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, AppContext as _, Context, Div, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_kit_assets::IconName;
 
@@ -71,7 +71,12 @@ fn card(title: &str, rows: Vec<AnyElement>, border: Hsla, surface: Hsla, muted: 
 
 /// A setting: its title and description, its control on the right.
 fn row(title: &str, description: Option<String>, control: impl IntoElement, muted: Hsla) -> Div {
-    crate::ui::row(None, Label::new(title.to_string()), description.map(|d| Label::new(d).text_sm().text_color(muted)), control)
+    crate::ui::row(
+        None,
+        Label::new(title.to_string()),
+        description.map(|d| Label::new(d).text_sm().text_color(muted)),
+        control,
+    )
 }
 
 impl SettingsView {
@@ -96,14 +101,7 @@ impl SettingsView {
             _ => {}
         })
         .detach();
-        Self {
-            session,
-            name_input,
-            show_reach_help: false,
-            saved_at: None,
-            stun_input,
-            stun_seen: None,
-        }
+        Self { session, name_input, show_reach_help: false, saved_at: None, stun_input, stun_seen: None }
     }
 
     fn typed_stun(&self, cx: &Context<Self>) -> Vec<String> {
@@ -145,13 +143,20 @@ impl SettingsView {
         if waiting > 0 {
             parts.push(format!("{waiting} waiting"));
         }
-        let detail = if connected { parts.join(", ") } else { "Connect to see and change who may do what here.".to_string() };
-        let open = Button::new("settings-open-access").label("Open Access").compact().disabled(!connected).on_click(cx.listener(
-            |this, _, _, cx| {
+        let detail =
+            if connected { parts.join(", ") } else { "Connect to see and change who may do what here.".to_string() };
+        let open = Button::new("settings-open-access").label("Open Access").compact().disabled(!connected).on_click(
+            cx.listener(|this, _, _, cx| {
                 this.session.update(cx, |s, cx| s.set_tab(Tab::Access, cx));
-            },
-        ));
-        card("Access", vec![row("Who may do what here", Some(detail), open, muted).into_any_element()], border, surface, muted)
+            }),
+        );
+        card(
+            "Access",
+            vec![row("Who may do what here", Some(detail), open, muted).into_any_element()],
+            border,
+            surface,
+            muted,
+        )
     }
 
     fn save_name(&mut self, cx: &mut Context<Self>) {
@@ -339,16 +344,13 @@ impl Render for SettingsView {
         let mut reach_row = div().flex().flex_col().child(row(
             "Reachable from the internet",
             Some(reach_text(reachable_on, &session.roster, session.my_npub.as_deref(), name)),
-            Switch::new("reachable")
-                .checked(reachable_on)
-                .disabled(session.starting)
-                .on_click({
-                    let session = self.session.clone();
-                    move |on, _, cx| {
-                        let on = *on;
-                        session.update(cx, |s, cx| s.set_reachable(on, cx));
-                    }
-                }),
+            Switch::new("reachable").checked(reachable_on).disabled(session.starting).on_click({
+                let session = self.session.clone();
+                move |on, _, cx| {
+                    let on = *on;
+                    session.update(cx, |s, cx| s.set_reachable(on, cx));
+                }
+            }),
             muted,
         ));
         reach_row = reach_row.child(
@@ -369,8 +371,12 @@ impl Render for SettingsView {
                         .text_color(muted)
                         .hover(|s| s.text_color(theme.foreground))
                         .child(
-                            Icon::new(if self.show_reach_help { IconName::ChevronDown } else { IconName::ChevronRight })
-                                .with_size(px(14.)),
+                            Icon::new(if self.show_reach_help {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })
+                            .with_size(px(14.)),
                         )
                         .child(Label::new("How to set this up").text_sm())
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -399,51 +405,44 @@ impl Render for SettingsView {
         };
         let port_row = row("Listening port", None, Label::new(port).text_sm().text_color(muted), muted);
         let (keys, keys_detail) = match crate::keystore::status() {
-            crate::keystore::Storage::Sealed => ("Encrypted".to_string(), "The key is in the system keyring.".to_string()),
+            crate::keystore::Storage::Sealed => {
+                ("Encrypted".to_string(), "The key is in the system keyring.".to_string())
+            }
             crate::keystore::Storage::Plain(why) => ("Not encrypted".to_string(), why.to_string()),
             crate::keystore::Storage::Locked(why) => ("Key unavailable".to_string(), why.to_string()),
         };
-        let keys_row = row(
-            "Device keys",
-            Some(keys_detail),
-            Label::new(keys).text_sm().text_color(muted),
-            muted,
-        );
+        let keys_row = row("Device keys", Some(keys_detail), Label::new(keys).text_sm().text_color(muted), muted);
         let stun_set = self.stun_seen.as_ref().is_some_and(|l| !l.is_empty());
-        let stun_row = relays.and_then(|s| stun_text(s, stun_set)).map(|what| div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .px_4()
-            .py_3()
-            .child(Label::new("STUN servers"))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().max_w(px(360.)).child(Input::new(&self.stun_input).disabled(!connected)))
-                    .child(
-                        Button::new("save-stun")
-                            .label("Save")
-                            .compact()
-                            .disabled(!connected || Some(&stun_typed) == self.stun_seen.as_ref())
-                            .on_click(cx.listener(|this, _, _, cx| this.save_stun(cx))),
-                    ),
-            )
-            .child(Label::new(what).text_sm().text_color(muted)));
+        let stun_row = relays.and_then(|s| stun_text(s, stun_set)).map(|what| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .px_4()
+                .py_3()
+                .child(Label::new("STUN servers"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().max_w(px(360.)).child(Input::new(&self.stun_input).disabled(!connected)))
+                        .child(
+                            Button::new("save-stun")
+                                .label("Save")
+                                .compact()
+                                .disabled(!connected || Some(&stun_typed) == self.stun_seen.as_ref())
+                                .on_click(cx.listener(|this, _, _, cx| this.save_stun(cx))),
+                        ),
+                )
+                .child(Label::new(what).text_sm().text_color(muted))
+        });
         let mut network_rows = relay_rows;
         network_rows.extend([reach_row.into_any_element(), port_row.into_any_element()]);
         network_rows.extend(stun_row.map(IntoElement::into_any_element));
         network_rows.push(keys_row.into_any_element());
-        let network = card(
-            "Network",
-            network_rows,
-            border,
-            surface,
-            muted,
-        );
+        let network = card("Network", network_rows, border, surface, muted);
 
         // Appearance: system / light / dark, segmented.
         let theme_pref = session.settings.theme;
@@ -464,13 +463,8 @@ impl Render for SettingsView {
             }
             buttons
         });
-        let appearance = card(
-            "Appearance",
-            vec![row("Theme", None, segments, muted).into_any_element()],
-            border,
-            surface,
-            muted,
-        );
+        let appearance =
+            card("Appearance", vec![row("Theme", None, segments, muted).into_any_element()], border, surface, muted);
 
         // Storage: where things live, one click away.
         let folder_row = |id: &'static str, title: &str, dir: PathBuf, cx: &mut Context<Self>| {
@@ -503,13 +497,11 @@ impl Render for SettingsView {
             row(
                 "Disconnect",
                 Some("Go offline. This computer stays in the mesh; Connect brings it back.".into()),
-                Button::new("disconnect")
-                    .label("Disconnect")
-                    .compact()
-                    .disabled(forgetting || !connected)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                Button::new("disconnect").label("Disconnect").compact().disabled(forgetting || !connected).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.session.update(cx, |s, cx| s.disconnect(cx));
-                    })),
+                    }),
+                ),
                 muted,
             )
             .into_any_element(),

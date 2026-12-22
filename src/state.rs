@@ -7,13 +7,11 @@
 //! funneled into `Session::handle_event` on the main thread; blocking client
 //! calls run on the background executor and come back as state updates.
 
-
-
 pub mod control;
 pub mod relays;
 pub mod shared;
-pub mod suggest;
 mod store;
+pub mod suggest;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -28,11 +26,7 @@ use crate::paths::{self, Settings, ThemePref};
 
 /// Apply an appearance preference. System re-reads the desktop's light or
 /// dark mode; the other two pin the mode. Persisted separately in settings.
-pub fn apply_theme(
-    pref: ThemePref,
-    window: Option<&mut gpui_kit::gpui::Window>,
-    cx: &mut gpui_kit::gpui::App,
-) {
+pub fn apply_theme(pref: ThemePref, window: Option<&mut gpui_kit::gpui::Window>, cx: &mut gpui_kit::gpui::App) {
     use gpui_kit::component::{Theme, ThemeMode};
     match pref {
         ThemePref::System => Theme::sync_system_appearance(window, cx),
@@ -313,11 +307,7 @@ fn socket_addr_at(s: &str) -> Option<(usize, u16)> {
 /// to compare: "npub1abcdefg...uvwxyz" (rule 2's one exception, see
 /// AGENTS.md).
 pub fn short_id(npub: &str) -> String {
-    if npub.len() > 20 {
-        format!("{}...{}", &npub[..12], &npub[npub.len() - 6..])
-    } else {
-        npub.to_string()
-    }
+    if npub.len() > 20 { format!("{}...{}", &npub[..12], &npub[npub.len() - 6..]) } else { npub.to_string() }
 }
 
 /// A device asking to join the mesh.
@@ -436,10 +426,7 @@ const CONNECT_GRACE: std::time::Duration = std::time::Duration::from_secs(45);
 const PRESENCE_TTL_SECS: u64 = 600;
 
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 /// The session entity. One instance lives for the whole app run; views hold
@@ -674,11 +661,13 @@ impl Session {
     /// transfer changes them many times a second, and each save serializes
     /// the whole file.
     fn spawn_saver(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
-            let Ok((batch, writer)) = this.update(cx, |s, _| (s.take_unsaved(), s.writer.clone())) else { break };
-            if !batch.jobs.is_empty() {
-                cx.background_executor().spawn(async move { writer.write(batch) }).await;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                let Ok((batch, writer)) = this.update(cx, |s, _| (s.take_unsaved(), s.writer.clone())) else { break };
+                if !batch.jobs.is_empty() {
+                    cx.background_executor().spawn(async move { writer.write(batch) }).await;
+                }
             }
         })
         .detach();
@@ -698,15 +687,15 @@ impl Session {
                 jobs.push((paths::chats_file(), json));
             }
         }
-        if u.transfers {
-            if let Ok(json) = serde_json::to_vec(&self.transfers) {
-                jobs.push((paths::transfers_file(), json));
-            }
+        if u.transfers
+            && let Ok(json) = serde_json::to_vec(&self.transfers)
+        {
+            jobs.push((paths::transfers_file(), json));
         }
-        if u.roster {
-            if let Ok(json) = serde_json::to_vec(&self.roster) {
-                jobs.push((paths::roster_file(), json));
-            }
+        if u.roster
+            && let Ok(json) = serde_json::to_vec(&self.roster)
+        {
+            jobs.push((paths::roster_file(), json));
         }
         self.save_seq += 1;
         store::Batch { epoch: self.save_epoch, seq: self.save_seq, jobs }
@@ -717,9 +706,7 @@ impl Session {
     fn spawn_sync_timer(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(120))
-                    .await;
+                cx.background_executor().timer(std::time::Duration::from_secs(120)).await;
                 let _ = this.update(cx, |s, cx| s.sync_roster(cx));
             }
         })
@@ -784,9 +771,7 @@ impl Session {
     fn spawn_presence_timer(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_secs(30))
-                    .await;
+                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
                 let Ok(()) = this.update(cx, |s, cx| {
                     let before = s.join_requests.len();
                     s.join_requests.retain(|r| r.approving || r.asked.elapsed() < JOIN_REQUEST_TTL);
@@ -798,7 +783,10 @@ impl Session {
                     s.refresh_presence(cx);
                     // Activity's "Open now" changes as members come and
                     // go; kept current while it shows.
-                    if s.tab == Tab::Access && s.control.page == crate::state::control::AccessPage::Activity && s.main_window.is_some() {
+                    if s.tab == Tab::Access
+                        && s.control.page == crate::state::control::AccessPage::Activity
+                        && s.main_window.is_some()
+                    {
                         s.refresh_activity(cx);
                     }
                 }) else {
@@ -851,18 +839,16 @@ impl Session {
             let started = cx
                 .background_executor()
                 .spawn(async move {
-                    let outcome: anyhow::Result<(Client, String, Receiver<Event>, RunMode)> =
-                        async {
-                            let mut client = Client::start(config)?;
-                            let events: Receiver<Event> =
-                                client.events().expect("fresh client has events");
-                            let npub = client.npub().to_string();
-                            // `up` also starts the services proxy: members'
-                            // web services open in the browser here.
-                            client.up(paths::inbox_dir(), None)?;
-                            Ok((client, npub, events, RunMode::Node))
-                        }
-                        .await;
+                    let outcome: anyhow::Result<(Client, String, Receiver<Event>, RunMode)> = async {
+                        let mut client = Client::start(config)?;
+                        let events: Receiver<Event> = client.events().expect("fresh client has events");
+                        let npub = client.npub().to_string();
+                        // `up` also starts the services proxy: members'
+                        // web services open in the browser here.
+                        client.up(paths::inbox_dir(), None)?;
+                        Ok((client, npub, events, RunMode::Node))
+                    }
+                    .await;
                     outcome
                 })
                 .await;
@@ -934,10 +920,10 @@ impl Session {
             self.refresh_access(cx);
         }
         // Back on a conversation that stayed open: it is read now.
-        if tab == Tab::Chat {
-            if let Some(peer) = &self.active_chat {
-                self.unread.remove(peer);
-            }
+        if tab == Tab::Chat
+            && let Some(peer) = &self.active_chat
+        {
+            self.unread.remove(peer);
         }
         cx.notify();
     }
@@ -1135,9 +1121,7 @@ impl Session {
         }
         if let Some(client) = self.client.clone() {
             // Blocking: it publishes the advert.
-            cx.background_executor()
-                .spawn(async move { client.set_device_name(&name) })
-                .detach();
+            cx.background_executor().spawn(async move { client.set_device_name(&name) }).detach();
         }
         cx.notify();
     }
@@ -1162,16 +1146,9 @@ impl Session {
         let Some(client) = self.client.clone() else {
             return;
         };
-        let message = ChatMessage {
-            outbound: true,
-            text: text.to_string(),
-            state: MessageState::Sending,
-            at_ms: now_ms(),
-        };
-        self.conversations
-            .entry(peer.to_string())
-            .or_default()
-            .push(message);
+        let message =
+            ChatMessage { outbound: true, text: text.to_string(), state: MessageState::Sending, at_ms: now_ms() };
+        self.conversations.entry(peer.to_string()).or_default().push(message);
         self.persist_chats();
         client.send_chat(peer, text);
         cx.notify();
@@ -1244,10 +1221,10 @@ impl Session {
     /// same file again resumes.
     pub fn cancel_send(&mut self, id: u64, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else { return };
-        if let Some(t) = self.transfers.iter().find(|t| t.live && t.id == id && t.outbound) {
-            if let Some(path) = t.path.clone() {
-                client.cancel_transfer(&t.peer, &path);
-            }
+        if let Some(t) = self.transfers.iter().find(|t| t.live && t.id == id && t.outbound)
+            && let Some(path) = t.path.clone()
+        {
+            client.cancel_transfer(&t.peer, &path);
         }
         cx.notify();
     }
@@ -1323,11 +1300,7 @@ impl Session {
 
     /// The roster display name for a peer, or "device".
     pub fn peer_name(&self, npub: &str) -> String {
-        self.roster
-            .iter()
-            .find(|d| d.npub == npub)
-            .map(|d| d.display_name())
-            .unwrap_or_else(|| "device".to_string())
+        self.roster.iter().find(|d| d.npub == npub).map(|d| d.display_name()).unwrap_or_else(|| "device".to_string())
     }
 
     /// A message as the UI may show it: npubs anywhere become the
@@ -1446,7 +1419,9 @@ impl Session {
     pub fn stop_forward(&mut self, id: u64, cx: &mut Context<Self>) {
         if let Some(client) = self.client.clone() {
             client.cancel_forward(id);
-            if let Some(f) = self.forwards.iter().find(|f| f.id == id).filter(|f| f.service.is_some() || f.remote_port != 0) {
+            if let Some(f) =
+                self.forwards.iter().find(|f| f.id == id).filter(|f| f.service.is_some() || f.remote_port != 0)
+            {
                 self.toasts.push(Toast::ForwardStopped(f.clone()));
             }
             cx.notify();
@@ -1491,10 +1466,7 @@ impl Session {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let target = npub.clone();
-            let res = cx
-                .background_executor()
-                .spawn(async move { client.invite(&target) })
-                .await;
+            let res = cx.background_executor().spawn(async move { client.invite(&target) }).await;
             let _ = this.update(cx, |s, cx| {
                 match res {
                     Ok(invited) => {
@@ -1552,7 +1524,10 @@ impl Session {
                 s.apply_members(members);
                 // A device that joined has no rules here yet: without
                 // them its Access page would say "Loading..." for good.
-                if s.roster.iter().any(|d| Some(&d.npub) != s.my_npub.as_ref() && !s.control.rules.contains_key(&d.npub)) {
+                if s.roster
+                    .iter()
+                    .any(|d| Some(&d.npub) != s.my_npub.as_ref() && !s.control.rules.contains_key(&d.npub))
+                {
                     s.refresh_access(cx);
                 }
                 s.pairing_uri = Some(uri);
@@ -1587,8 +1562,7 @@ impl Session {
         // gone from the group; keep the list from haunting the UI. The
         // list is the device's local group state, not a flaky relay fetch,
         // so absence is truth.
-        self.roster
-            .retain(|d| members.iter().any(|m| m.npub == d.npub));
+        self.roster.retain(|d| members.iter().any(|m| m.npub == d.npub));
         // Let in by another device: nothing left to approve here.
         self.join_requests.retain(|r| r.approving || !members.iter().any(|m| m.npub == r.npub));
         for m in members {
@@ -1717,13 +1691,12 @@ impl Session {
             Event::MemberSeen { peer, name } => {
                 // The advert carries the member's current name: a rename
                 // shows everywhere now, not at the next roster sync.
-                if let Some(name) = name.filter(|n| !n.trim().is_empty()) {
-                    if let Some(d) = self.roster.iter_mut().find(|d| d.npub == peer) {
-                        if d.name.as_deref() != Some(name.as_str()) {
-                            d.name = Some(name);
-                            self.persist_roster();
-                        }
-                    }
+                if let Some(name) = name.filter(|n| !n.trim().is_empty())
+                    && let Some(d) = self.roster.iter_mut().find(|d| d.npub == peer)
+                    && d.name.as_deref() != Some(name.as_str())
+                {
+                    d.name = Some(name);
+                    self.persist_roster();
                 }
                 effects.push(Effect::RefreshPresence);
             }
@@ -1754,14 +1727,15 @@ impl Session {
                         // Anyone who knows this device's ID can ask: the
                         // list is bounded (the oldest unapproved goes) and
                         // so are the notifications.
-                        if self.join_requests.len() >= JOIN_REQUESTS_MAX {
-                            if let Some(i) = self.join_requests.iter().position(|r| !r.approving) {
-                                self.join_requests.remove(i);
-                            }
+                        if self.join_requests.len() >= JOIN_REQUESTS_MAX
+                            && let Some(i) = self.join_requests.iter().position(|r| !r.approving)
+                        {
+                            self.join_requests.remove(i);
                         }
                         if self.join_notified.is_none_or(|t| t.elapsed() >= JOIN_NOTIFY_EVERY) {
                             self.join_notified = Some(now);
-                            let who = name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "A device".into());
+                            let who =
+                                name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "A device".into());
                             effects.push(Effect::Notify {
                                 title: format!("{who} wants to join your mesh"),
                                 body: "Approve or decline on the Devices page.".into(),
@@ -1793,26 +1767,24 @@ impl Session {
             Event::ChatDelivered { peer } => {
                 // The member acknowledged it: the newest outbound
                 // message still pending is in their hands.
-                if let Some(messages) = self.conversations.get_mut(&peer) {
-                    if let Some(last) = messages
+                if let Some(messages) = self.conversations.get_mut(&peer)
+                    && let Some(last) = messages
                         .iter_mut()
                         .rev()
                         .find(|m| m.outbound && matches!(m.state, MessageState::Sending | MessageState::Sent))
-                    {
-                        last.state = MessageState::Delivered;
-                    }
+                {
+                    last.state = MessageState::Delivered;
                 }
                 self.persist_chats();
             }
             Event::ChatFailed { peer, error } => {
-                if let Some(messages) = self.conversations.get_mut(&peer) {
-                    if let Some(last) = messages
+                if let Some(messages) = self.conversations.get_mut(&peer)
+                    && let Some(last) = messages
                         .iter_mut()
                         .rev()
                         .find(|m| m.outbound && matches!(m.state, MessageState::Sending | MessageState::Sent))
-                    {
-                        last.state = MessageState::Failed;
-                    }
+                {
+                    last.state = MessageState::Failed;
                 }
                 self.persist_chats();
                 self.last_error = Some(self.scrub_npubs(&format!(
@@ -1864,7 +1836,10 @@ impl Session {
                 }
                 if received && !self.window_active {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    effects.push(Effect::Notify { title: format!("Received {name}"), body: format!("from {}", self.peer_name(&peer)) });
+                    effects.push(Effect::Notify {
+                        title: format!("Received {name}"),
+                        body: format!("from {}", self.peer_name(&peer)),
+                    });
                 }
                 self.persist_transfers();
             }
@@ -1901,10 +1876,8 @@ impl Session {
                 match failed_send {
                     Some((peer, name, path)) => self.toasts.push(Toast::SendFailed { peer, name, path }),
                     None => {
-                        self.last_error = Some(self.scrub_npubs(&format!(
-                            "file transfer failed: {}",
-                            Self::human_reason(&error)
-                        )))
+                        self.last_error =
+                            Some(self.scrub_npubs(&format!("file transfer failed: {}", Self::human_reason(&error))))
                     }
                 }
             }
@@ -1916,11 +1889,7 @@ impl Session {
             Event::ForwardStopped { id, error } => {
                 // The confirming end of a cancel, or a failure: either way
                 // the row goes. A failed bind or accept explains itself.
-                let peer = self
-                    .forwards
-                    .iter()
-                    .find(|f| f.id == id)
-                    .map(|f| f.peer.clone());
+                let peer = self.forwards.iter().find(|f| f.id == id).map(|f| f.peer.clone());
                 self.forwards.retain(|f| f.id != id);
                 if let (Some(e), Some(peer)) = (error, peer) {
                     self.last_error = Some(self.scrub_npubs(&format!(
@@ -1933,7 +1902,7 @@ impl Session {
             Event::Stopped { what, error } => {
                 // A part of the running device stopped (the services proxy,
                 // stdio); the device itself keeps running.
-                let what = match what.as_ref() {
+                let what = match what {
                     "services proxy" => "the services proxy",
                     other => other,
                 };
@@ -1961,7 +1930,10 @@ enum Effect {
     /// Put a member's shared clipboard on this computer's.
     Clipboard(String),
     /// A desktop notification.
-    Notify { title: String, body: String },
+    Notify {
+        title: String,
+        body: String,
+    },
     /// Draw again after this long (a "Sent" label's moment is over).
     RepaintAfter(std::time::Duration),
 }
@@ -2059,7 +2031,15 @@ mod tests {
     use super::*;
 
     fn session() -> Session {
-        Session::from_saved(Settings::default(), Some(me()), None, Vec::new(), BTreeMap::new(), Vec::new(), Unsaved::default())
+        Session::from_saved(
+            Settings::default(),
+            Some(me()),
+            None,
+            Vec::new(),
+            BTreeMap::new(),
+            Vec::new(),
+            Unsaved::default(),
+        )
     }
 
     fn me() -> String {
@@ -2127,7 +2107,12 @@ mod tests {
     }
 
     fn outbound(s: &mut Session, text: &str, state: MessageState) {
-        s.conversations.entry(peer()).or_default().push(ChatMessage { outbound: true, text: text.into(), state, at_ms: 0 });
+        s.conversations.entry(peer()).or_default().push(ChatMessage {
+            outbound: true,
+            text: text.into(),
+            state,
+            at_ms: 0,
+        });
     }
 
     /// An ack marks the newest outbound message still pending; a failure
@@ -2198,7 +2183,8 @@ mod tests {
         let n = |i: usize| format!("npub1{i:058}");
         let fx = s.apply_event(Event::JoinRequest { peer: n(0), name: Some("phone".into()), code: "K7QM-2XPA".into() });
         assert!(matches!(&fx[..], [Effect::Notify { title, .. }] if title == "phone wants to join your mesh"));
-        let fx = s.apply_event(Event::JoinRequest { peer: n(0), name: Some("phone 2".into()), code: "K7QM-2XPA".into() });
+        let fx =
+            s.apply_event(Event::JoinRequest { peer: n(0), name: Some("phone 2".into()), code: "K7QM-2XPA".into() });
         assert!(fx.is_empty());
         assert_eq!((s.join_requests.len(), s.join_requests[0].name.as_deref()), (1, Some("phone 2")));
         for i in 1..JOIN_REQUESTS_MAX + 5 {

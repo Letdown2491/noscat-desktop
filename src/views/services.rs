@@ -8,15 +8,16 @@
 //! reach a member's service. Rows match the Files list: an icon, two
 //! lines, actions on the right.
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, px, AnyElement, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    px,
 };
 use gpui_kit_assets::IconName;
 use noscat_client::{MeshService, Service, ServiceAccess, ServiceKind, SharedHost, SharedService, Suggestion};
@@ -188,8 +189,7 @@ impl ServicesView {
     }
 
     fn open_service_forward(&mut self, npub: &str, service: &Service, window: &mut Window, cx: &mut Context<Self>) {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).default_value(local_port_for(service.port).to_string()));
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(local_port_for(service.port).to_string()));
         cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::PressEnter { .. }) {
                 this.start_service_forward(cx);
@@ -354,9 +354,13 @@ impl ServicesView {
         let preview = if form.tcp {
             "Members forward a port to it (SSH, a database).".to_string()
         } else {
-            match own_url(if name.is_empty() { "name" } else { &name }, &session.settings.device_name, session.proxy_port)
-                .as_deref()
-                .and_then(shown)
+            match own_url(
+                if name.is_empty() { "name" } else { &name },
+                &session.settings.device_name,
+                session.proxy_port,
+            )
+            .as_deref()
+            .and_then(shown)
             {
                 Some(url) => format!("Members open it at {url}"),
                 None => "Members open it in their browser.".to_string(),
@@ -493,8 +497,12 @@ impl ServicesView {
         let theme = cx.theme().clone();
         let session = self.session.read(cx);
         let me = session.my_npub.clone();
-        let devices: Vec<(String, String)> =
-            session.roster.iter().filter(|d| Some(&d.npub) != me.as_ref()).map(|d| (d.npub.clone(), d.display_name())).collect();
+        let devices: Vec<(String, String)> = session
+            .roster
+            .iter()
+            .filter(|d| Some(&d.npub) != me.as_ref())
+            .map(|d| (d.npub.clone(), d.display_name()))
+            .collect();
         let current = form.access.clone();
         let (view_a, view_b) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (picker, chips) = crate::ui::service_access_picker(
@@ -595,13 +603,13 @@ impl ServicesView {
             };
             let mut actions = div().flex().flex_row().items_center().gap_1();
             actions = actions.child(
-                icon_button(format!("who-own-{}", s.name), IconName::ShieldCheck, "Who may use it").on_click(cx.listener(
-                    move |this, _, _, cx| {
+                icon_button(format!("who-own-{}", s.name), IconName::ShieldCheck, "Who may use it").on_click(
+                    cx.listener(move |this, _, _, cx| {
                         this.session.update(cx, |s, cx| {
                             s.open_access(crate::state::control::AccessPage::Services, None, cx);
                         });
-                    },
-                )),
+                    }),
+                ),
             );
             if web {
                 if let Some(u) = &url {
@@ -674,7 +682,8 @@ impl ServicesView {
         }
         let name = form.name.read(cx).value().trim().to_lowercase();
         if let Err(e) = noscat_core::services::check_name(&name) {
-            form.error = Some(if name.is_empty() { "Give it a name, e.g. photos".to_string() } else { short_name_error(&e) });
+            form.error =
+                Some(if name.is_empty() { "Give it a name, e.g. photos".to_string() } else { short_name_error(&e) });
             cx.notify();
             return;
         }
@@ -684,7 +693,9 @@ impl ServicesView {
             return;
         }
         // Saving under a name another shared name has would replace it.
-        if form.editing.as_deref() != Some(name.as_str()) && self.session.read(cx).shared.iter().any(|r| r.service.name == name) {
+        if form.editing.as_deref() != Some(name.as_str())
+            && self.session.read(cx).shared.iter().any(|r| r.service.name == name)
+        {
             let form = self.shared_form.as_mut().expect("checked above");
             form.error = Some(format!("There is already a shared name {name}: change that one instead"));
             cx.notify();
@@ -726,7 +737,10 @@ impl ServicesView {
             .filter(|m| !m.this_device && m.service.kind == ServiceKind::Web)
             .map(|m| {
                 let who = m.member_name.clone().unwrap_or_else(|| session.peer_name(&m.npub));
-                (SharedHost { npub: m.npub.clone(), service: m.service.name.clone() }, format!("{} on {who}", m.service.name))
+                (
+                    SharedHost { npub: m.npub.clone(), service: m.service.name.clone() },
+                    format!("{} on {who}", m.service.name),
+                )
             })
             .collect();
         if session.shared.is_empty() && self.shared_form.is_none() && candidates.is_empty() {
@@ -737,7 +751,13 @@ impl ServicesView {
         let prepared: Vec<_> = session
             .shared
             .iter()
-            .map(|r| (r.clone(), r.service.hosts.iter().map(host_words).collect::<Vec<_>>(), r.serving.as_ref().map(host_words)))
+            .map(|r| {
+                (
+                    r.clone(),
+                    r.service.hosts.iter().map(host_words).collect::<Vec<_>>(),
+                    r.serving.as_ref().map(host_words),
+                )
+            })
             .collect();
         let mut rows = Vec::new();
         for (i, (r, order, serving)) in prepared.into_iter().enumerate() {
@@ -754,22 +774,26 @@ impl ServicesView {
             let detail = detail.trim_start_matches(" · ").to_string();
             let mut actions = div().flex().flex_row().items_center().gap_1();
             if let Some(u) = &r.url {
-                actions = actions
-                    .child(self.copy_button(format!("copy-shared-{i}"), u, cx))
-                    .child(Self::open_button(format!("open-shared-{i}"), u.clone(), true, cx));
+                actions = actions.child(self.copy_button(format!("copy-shared-{i}"), u, cx)).child(Self::open_button(
+                    format!("open-shared-{i}"),
+                    u.clone(),
+                    true,
+                    cx,
+                ));
             }
             let edit = r.service.clone();
             let name = r.service.name.clone();
-            actions = actions
-                .child(icon_button(format!("edit-shared-{i}"), IconName::Pencil, "Change its devices").on_click(cx.listener(
-                    move |this, _, window, cx| this.open_shared(Some(edit.clone()), window, cx),
-                )))
-                .child(icon_button(format!("remove-shared-{i}"), IconName::Trash, "Forget this name").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        let name = name.clone();
-                        this.session.update(cx, |s, cx| s.remove_shared(name, cx));
-                    },
-                )));
+            actions =
+                actions
+                    .child(icon_button(format!("edit-shared-{i}"), IconName::Pencil, "Change its devices").on_click(
+                        cx.listener(move |this, _, window, cx| this.open_shared(Some(edit.clone()), window, cx)),
+                    ))
+                    .child(icon_button(format!("remove-shared-{i}"), IconName::Trash, "Forget this name").on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let name = name.clone();
+                            this.session.update(cx, |s, cx| s.remove_shared(name, cx));
+                        }),
+                    ));
             rows.push(
                 row(
                     format!("shared-{i}"),
@@ -812,7 +836,12 @@ impl ServicesView {
         out
     }
 
-    fn shared_form_view(&self, form: &SharedForm, candidates: &[(SharedHost, String)], cx: &mut Context<Self>) -> AnyElement {
+    fn shared_form_view(
+        &self,
+        form: &SharedForm,
+        candidates: &[(SharedHost, String)],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let name = form.name.read(cx).value().trim().to_lowercase();
@@ -837,20 +866,25 @@ impl ServicesView {
             };
             let h = h.clone();
             picks = picks.child(
-                div().child(Button::new(SharedString::from(format!("pick-shared-{i}"))).label(label).compact().ghost().selected(at.is_some()).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        if let Some(form) = this.shared_form.as_mut() {
-                            match form.hosts.iter().position(|x| *x == h) {
-                                Some(n) => {
-                                    form.hosts.remove(n);
+                div().child(
+                    Button::new(SharedString::from(format!("pick-shared-{i}")))
+                        .label(label)
+                        .compact()
+                        .ghost()
+                        .selected(at.is_some())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(form) = this.shared_form.as_mut() {
+                                match form.hosts.iter().position(|x| *x == h) {
+                                    Some(n) => {
+                                        form.hosts.remove(n);
+                                    }
+                                    None => form.hosts.push(h.clone()),
                                 }
-                                None => form.hosts.push(h.clone()),
+                                form.error = None;
                             }
-                            form.error = None;
-                        }
-                        cx.notify();
-                    }),
-                )),
+                            cx.notify();
+                        })),
+                ),
             );
         }
         let busy = form.busy;
@@ -899,10 +933,12 @@ impl ServicesView {
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.save_shared(cx))),
                     )
-                    .child(Button::new("cancel-shared").label("Cancel").compact().on_click(cx.listener(|this, _, _, cx| {
-                        this.shared_form = None;
-                        cx.notify();
-                    }))),
+                    .child(Button::new("cancel-shared").label("Cancel").compact().on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.shared_form = None;
+                            cx.notify();
+                        },
+                    ))),
             )
             .into_any_element()
     }
@@ -943,9 +979,11 @@ impl ServicesView {
                 .flex_row()
                 .items_center()
                 .gap_1()
-                .child(Button::new(SharedString::from(format!("share-sug-{i}"))).label("Share...").compact().on_click(
-                    cx.listener(move |this, _, window, cx| this.open_add_with(Some(a.clone()), window, cx)),
-                ))
+                .child(
+                    Button::new(SharedString::from(format!("share-sug-{i}"))).label("Share...").compact().on_click(
+                        cx.listener(move |this, _, window, cx| this.open_add_with(Some(a.clone()), window, cx)),
+                    ),
+                )
                 .child(
                     Button::new(SharedString::from(format!("never-sug-{i}")))
                         .label("Don't ask again")
@@ -1002,8 +1040,12 @@ impl ServicesView {
         let mut out = vec![section("SUGGESTED", Some(buttons.into_any_element()), muted).into_any_element()];
         if rows.is_empty() {
             out.push(
-                hint("Programs on this computer that could be shared show here. Nothing is shared until you choose.", theme.border, muted)
-                    .into_any_element(),
+                hint(
+                    "Programs on this computer that could be shared show here. Nothing is shared until you choose.",
+                    theme.border,
+                    muted,
+                )
+                .into_any_element(),
             );
         } else {
             out.push(card(rows, theme.border).into_any_element());
@@ -1091,20 +1133,21 @@ impl ServicesView {
                     theme.muted_foreground,
                 )
                 .into_any_element();
-                if let Some((fnpub, fname, input, error)) = self.service_forward.clone() {
-                    if fnpub == m.npub && fname == m.service.name {
-                        r = div()
-                            .flex()
-                            .flex_col()
-                            .child(r)
-                            .child(div().px_4().pb_3().child(self.forward_editor(
-                                &format!("Port on this computer that reaches {fname}"),
-                                &input,
-                                error,
-                                cx,
-                            )))
-                            .into_any_element();
-                    }
+                if let Some((fnpub, fname, input, error)) = self.service_forward.clone()
+                    && fnpub == m.npub
+                    && fname == m.service.name
+                {
+                    r = div()
+                        .flex()
+                        .flex_col()
+                        .child(r)
+                        .child(div().px_4().pb_3().child(self.forward_editor(
+                            &format!("Port on this computer that reaches {fname}"),
+                            &input,
+                            error,
+                            cx,
+                        )))
+                        .into_any_element();
                 }
                 rows.push(r);
             }
@@ -1239,7 +1282,11 @@ impl Render for ServicesView {
         body = body.children(suggested);
         body = body.child(section("IN THE MESH", None, muted));
         if mesh.is_empty() {
-            body = body.child(hint("Services other devices offer show here, ready to open or forward.", theme.border, muted));
+            body = body.child(hint(
+                "Services other devices offer show here, ready to open or forward.",
+                theme.border,
+                muted,
+            ));
         }
         body = body.children(mesh);
         body = body.children(shared);

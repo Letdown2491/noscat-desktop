@@ -8,17 +8,13 @@
 //! cache in `members.json`, so 0.4's `mesh/` and `roster.json` are left
 //! alone and never read.
 
-
-
 use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 pub fn data_dir() -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("noscat-desktop")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("noscat-desktop")
 }
 
 pub fn mesh_dir() -> PathBuf {
@@ -105,10 +101,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Self {
-        fs::read_to_string(settings_file())
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        fs::read_to_string(settings_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
 
     /// Save, atomically (a crash mid-write keeps the old file) and

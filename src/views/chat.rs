@@ -2,17 +2,16 @@
 //! left, the open conversation on the right (optimistic bubbles and an
 //! input row). Files dropped on the conversation are sent to that device.
 
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::label::Label;
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    div, list, px, AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FollowMode,
-    FontWeight, InteractiveElement as _, IntoElement, ListAlignment, ListState,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window,
+    AnyElement, App, AppContext as _, Context, Entity, ExternalPaths, FollowMode, FontWeight, InteractiveElement as _,
+    IntoElement, ListAlignment, ListState, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, list, px,
 };
 use gpui_kit_assets::IconName;
 
@@ -86,7 +85,9 @@ fn items(messages: &[crate::state::ChatMessage]) -> Vec<Item> {
         let day = crate::timefmt::local_date(m.at_ms);
         let new_day = prev.is_none_or(|(_, _, d)| Some(d) != day);
         let grouped = !new_day
-            && prev.is_some_and(|(outbound, at, _)| outbound == m.outbound && m.at_ms.saturating_sub(at) < GROUP_WINDOW_MS);
+            && prev.is_some_and(|(outbound, at, _)| {
+                outbound == m.outbound && m.at_ms.saturating_sub(at) < GROUP_WINDOW_MS
+            });
         prev = day.map(|d| (m.outbound, m.at_ms, d));
         let time = crate::timefmt::clock(m.at_ms);
         let meta = match m.state {
@@ -234,12 +235,7 @@ impl ChatView {
             }
         })
         .detach();
-        Self {
-            session,
-            input,
-            list: ListState::new(0, ListAlignment::Top, px(600.)),
-            rendered: None,
-        }
+        Self { session, input, list: ListState::new(0, ListAlignment::Top, px(600.)), rendered: None }
     }
 }
 
@@ -259,16 +255,8 @@ impl Render for ChatView {
                     .items_center()
                     .justify_center()
                     .gap_2()
-                    .child(
-                        Icon::new(IconName::MessageSquare)
-                            .with_size(px(28.))
-                            .text_color(theme.muted_foreground),
-                    )
-                    .child(
-                        Label::new("Pick a conversation")
-                            .text_sm()
-                            .text_color(theme.muted_foreground),
-                    )
+                    .child(Icon::new(IconName::MessageSquare).with_size(px(28.)).text_color(theme.muted_foreground))
+                    .child(Label::new("Pick a conversation").text_sm().text_color(theme.muted_foreground))
                     .into_any_element()
             }
         };
@@ -276,15 +264,7 @@ impl Render for ChatView {
             .flex()
             .flex_row()
             .size_full()
-            .child(
-                div()
-                    .w(px(280.))
-                    .flex_shrink_0()
-                    .h_full()
-                    .border_r_1()
-                    .border_color(theme.border)
-                    .child(list),
-            )
+            .child(div().w(px(280.)).flex_shrink_0().h_full().border_r_1().border_color(theme.border).child(list))
             .child(div().flex_1().min_w_0().h_full().child(right))
     }
 }
@@ -311,23 +291,13 @@ impl ChatView {
         let rank = |peer: &String| session.roster.iter().position(|d| &d.npub == peer).unwrap_or(usize::MAX);
         peers.sort_by(|a, b| last_at(b).cmp(&last_at(a)).then_with(|| rank(a).cmp(&rank(b))).then_with(|| a.cmp(b)));
 
-        let mut list = div()
-            .id("chat-list")
-            .flex()
-            .flex_col()
-            .size_full()
-            .overflow_y_scroll();
+        let mut list = div().id("chat-list").flex().flex_col().size_full().overflow_y_scroll();
 
         if peers.is_empty() {
-            list = list.child(
-                div()
-                    .p_4()
-                    .child(
-                        Label::new("No other devices in the mesh yet.")
-                            .text_sm()
-                            .text_color(theme.muted_foreground),
-                    ),
-            );
+            list =
+                list.child(div().p_4().child(
+                    Label::new("No other devices in the mesh yet.").text_sm().text_color(theme.muted_foreground),
+                ));
         }
 
         let rows: Vec<_> = peers
@@ -385,12 +355,7 @@ impl ChatView {
                         .min_w_0()
                         .flex_1()
                         .child(crate::ui::name(name).truncate())
-                        .child(
-                            Label::new(preview)
-                                .text_sm()
-                                .truncate()
-                                .text_color(theme.muted_foreground),
-                        ),
+                        .child(Label::new(preview).text_sm().truncate().text_color(theme.muted_foreground)),
                 )
                 .child(
                     div()
@@ -411,11 +376,7 @@ impl ChatView {
                                 .min_w(px(18.))
                                 .text_center()
                                 .bg(palette::blue())
-                                .child(
-                                    Label::new(unread.to_string())
-                                        .text_xs()
-                                        .text_color(palette::on_color()),
-                                )
+                                .child(Label::new(unread.to_string()).text_xs().text_color(palette::on_color()))
                         })),
                 );
             list = list.child(row);
@@ -432,9 +393,7 @@ impl ChatView {
         let messages = session.conversations.get(peer).cloned().unwrap_or_default();
         let device = session.roster.iter().find(|d| d.npub == peer);
         let name = device.map(|d| d.display_name()).unwrap_or_else(|| "device".to_string());
-        let (dot, presence) = device
-            .map(|d| session.presence_of(d))
-            .unwrap_or((Presence::Offline, String::new()));
+        let (dot, presence) = device.map(|d| session.presence_of(d)).unwrap_or((Presence::Offline, String::new()));
         let send_status = crate::views::send_status::send_status(session, peer, theme.muted_foreground);
 
         // A newly opened conversation starts at its end; a change splices
@@ -479,16 +438,11 @@ impl ChatView {
         // An offline member cannot take a message now; say so before the
         // user finds out from a failed bubble.
         let offline_note = (dot == Presence::Offline).then(|| {
-            div()
-                .px_4()
-                .py_1p5()
-                .border_t_1()
-                .border_color(theme.border)
-                .child(
-                    Label::new(format!("{name} is offline. Messages sent now will not be delivered."))
-                        .text_xs()
-                        .text_color(theme.muted_foreground),
-                )
+            div().px_4().py_1p5().border_t_1().border_color(theme.border).child(
+                Label::new(format!("{name} is offline. Messages sent now will not be delivered."))
+                    .text_xs()
+                    .text_color(theme.muted_foreground),
+            )
         });
 
         let input_row = div()
@@ -500,29 +454,19 @@ impl ChatView {
             .py_2()
             .border_t_1()
             .border_color(theme.border)
-            .child(
-                Button::new("attach")
-                    .icon(IconName::Paperclip)
-                    .ghost()
-                    .compact()
-                    .tooltip("Send a file")
-                    .on_click(cx.listener({
-                        let peer = peer.to_string();
-                        move |this, _, _, cx| this.pick_and_send_file(&peer, cx)
-                    })),
-            )
+            .child(Button::new("attach").icon(IconName::Paperclip).ghost().compact().tooltip("Send a file").on_click(
+                cx.listener({
+                    let peer = peer.to_string();
+                    move |this, _, _, cx| this.pick_and_send_file(&peer, cx)
+                }),
+            ))
             .child(div().flex_1().child(Input::new(&self.input)))
-            .child(
-                Button::new("send")
-                    .icon(IconName::Send)
-                    .primary()
-                    .compact()
-                    .tooltip("Send (Enter)")
-                    .on_click(cx.listener({
-                        let peer = peer.to_string();
-                        move |this, _, window, cx| this.send(&peer, window, cx)
-                    })),
-            );
+            .child(Button::new("send").icon(IconName::Send).primary().compact().tooltip("Send (Enter)").on_click(
+                cx.listener({
+                    let peer = peer.to_string();
+                    move |this, _, window, cx| this.send(&peer, window, cx)
+                }),
+            ));
 
         let header = div()
             .flex()
@@ -624,7 +568,8 @@ mod tests {
         // A state change alters only that item's fingerprint.
         let mut later = ms.clone();
         later[3].state = MessageState::Sending;
-        let (a, b): (Vec<u64>, Vec<u64>) = (it.iter().map(Item::print).collect(), items(&later).iter().map(Item::print).collect());
+        let (a, b): (Vec<u64>, Vec<u64>) =
+            (it.iter().map(Item::print).collect(), items(&later).iter().map(Item::print).collect());
         assert_eq!(splice_of(&a, &b), Some((3..4, 1)));
     }
 }

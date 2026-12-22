@@ -4,28 +4,28 @@
 //! active tab's view, and the app's keyboard shortcuts. Short confirmations
 //! the session queues (`Session::toasts`) become window notifications here.
 
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::label::Label;
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::tooltip::Tooltip;
-use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::gpui::prelude::FluentBuilder as _;
 use gpui_kit::gpui::{
-    actions, div, px, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight,
-    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window,
+    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
+    KeyBinding, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    actions, div, px,
 };
 use gpui_kit_assets::IconName;
 
 use crate::palette;
-use crate::state::{apply_theme, ErrorAction, RunMode, Session, Toast};
+use crate::state::{ErrorAction, RunMode, Session, Toast, apply_theme};
+use crate::views::access::AccessView;
 use crate::views::chat::ChatView;
 use crate::views::devices::DevicesView;
 use crate::views::files::FilesView;
 use crate::views::join::JoinView;
-use crate::views::access::AccessView;
 use crate::views::services::ServicesView;
 use crate::views::settings::SettingsView;
 
@@ -127,17 +127,20 @@ impl NoscatApp {
                         let session = session.clone();
                         // An action turns autohide off; Undo is a chance,
                         // not a question, so it goes by itself after 5 s.
-                        Notification::info(format!("Stopped offering {}", service.name)).action(move |_, _, cx| {
-                            let note = cx.entity();
-                            let session = session.clone();
-                            let service = service.clone();
-                            let rule = rule.clone();
-                            Button::new("undo-remove").label("Undo").compact().on_click(move |_, window, cx| {
-                                session.update(cx, |s, cx| s.add_service(service.clone(), rule.clone(), cx, |_, _| {}));
-                                note.update(cx, |n, cx| n.dismiss(window, cx));
+                        Notification::info(format!("Stopped offering {}", service.name))
+                            .action(move |_, _, cx| {
+                                let note = cx.entity();
+                                let session = session.clone();
+                                let service = service.clone();
+                                let rule = rule.clone();
+                                Button::new("undo-remove").label("Undo").compact().on_click(move |_, window, cx| {
+                                    session.update(cx, |s, cx| {
+                                        s.add_service(service.clone(), rule.clone(), cx, |_, _| {})
+                                    });
+                                    note.update(cx, |n, cx| n.dismiss(window, cx));
+                                })
                             })
-                        })
-                        .autohide(true)
+                            .autohide(true)
                     }
                     Toast::ForwardStopped(f) => {
                         let session = session.clone();
@@ -153,7 +156,8 @@ impl NoscatApp {
                                         kind: noscat_client::ServiceKind::Tcp,
                                         host: None,
                                     };
-                                    session.update(cx, |s, cx| s.add_service_forward(&f.peer, &service, f.local_port, cx));
+                                    session
+                                        .update(cx, |s, cx| s.add_service_forward(&f.peer, &service, f.local_port, cx));
                                     note.update(cx, |n, cx| n.dismiss(window, cx));
                                 })
                             })
@@ -181,19 +185,15 @@ impl NoscatApp {
                     Toast::SendFailed { peer, name, path } => {
                         let who = session.read(cx).peer_name(&peer);
                         let session = session.clone();
-                        Notification::error(format!("Couldn't send {name} to {who}")).action(
-                            move |_, _, cx| {
-                                let note = cx.entity();
-                                let session = session.clone();
-                                let (peer, path) = (peer.clone(), path.clone());
-                                Button::new("try-again").label("Try again").compact().on_click(
-                                    move |_, window, cx| {
-                                        session.update(cx, |s, cx| s.send_file(&peer, path.clone(), cx));
-                                        note.update(cx, |n, cx| n.dismiss(window, cx));
-                                    },
-                                )
-                            },
-                        )
+                        Notification::error(format!("Couldn't send {name} to {who}")).action(move |_, _, cx| {
+                            let note = cx.entity();
+                            let session = session.clone();
+                            let (peer, path) = (peer.clone(), path.clone());
+                            Button::new("try-again").label("Try again").compact().on_click(move |_, window, cx| {
+                                session.update(cx, |s, cx| s.send_file(&peer, path.clone(), cx));
+                                note.update(cx, |n, cx| n.dismiss(window, cx));
+                            })
+                        })
                     }
                 };
                 window.push_notification(note, cx);
@@ -229,18 +229,7 @@ impl NoscatApp {
         let services = cx.new(|cx| ServicesView::new(session.clone(), window, cx));
         let settings = cx.new(|cx| SettingsView::new(session.clone(), window, cx));
         let access = cx.new(|cx| AccessView::new(session.clone(), window, cx));
-        Self {
-            session,
-            focus,
-            join,
-            devices,
-            chat,
-            files,
-            services,
-            access,
-            settings,
-            ticking: false,
-        }
+        Self { session, focus, join, devices, chat, files, services, access, settings, ticking: false }
     }
 
     fn render_active(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -278,12 +267,8 @@ impl NoscatApp {
         let theme = cx.theme().clone();
         let (asks, hosted) = {
             let session = self.session.read(cx);
-            let asks: Vec<_> = session
-                .control
-                .asks
-                .iter()
-                .map(|a| (a.id, session.peer_name(&a.peer), a.group, a.asked))
-                .collect();
+            let asks: Vec<_> =
+                session.control.asks.iter().map(|a| (a.id, session.peer_name(&a.peer), a.group, a.asked)).collect();
             let hosted: Vec<_> =
                 session.control.hosted.iter().map(|h| (h.id, session.peer_name(&h.peer), h.started)).collect();
             (asks, hosted)
@@ -297,9 +282,11 @@ impl NoscatApp {
             };
             let left = 60u64.saturating_sub(asked.elapsed().as_secs());
             let answer = |label: &'static str, key: String, a: noscat_client::AccessAnswer, cx: &mut Context<Self>| {
-                Button::new(SharedString::from(key)).label(label).compact().on_click(cx.listener(move |this, _, _, cx| {
-                    this.session.update(cx, |s, cx| s.answer_access(id, a, cx));
-                }))
+                Button::new(SharedString::from(key)).label(label).compact().on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.session.update(cx, |s, cx| s.answer_access(id, a, cx));
+                    },
+                ))
             };
             out.push(
                 div()
@@ -330,7 +317,9 @@ impl NoscatApp {
                     )
                     .child(answer("Deny", format!("ask-deny-{id}"), noscat_client::AccessAnswer::Deny, cx).ghost())
                     .child(answer("Always allow", format!("ask-always-{id}"), noscat_client::AccessAnswer::Always, cx))
-                    .child(answer("Allow once", format!("ask-once-{id}"), noscat_client::AccessAnswer::Once, cx).primary())
+                    .child(
+                        answer("Allow once", format!("ask-once-{id}"), noscat_client::AccessAnswer::Once, cx).primary(),
+                    )
                     .into_any_element(),
             );
         }
@@ -400,7 +389,19 @@ impl Render for NoscatApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Read everything the shell needs up front so the render body can
         // freely mutate state (the system-theme resync below does).
-        let (connected, error, error_action, active, unread, requests, waiting, theme_pref, starting, footer_name, reach) = {
+        let (
+            connected,
+            error,
+            error_action,
+            active,
+            unread,
+            requests,
+            waiting,
+            theme_pref,
+            starting,
+            footer_name,
+            reach,
+        ) = {
             let session = self.session.read(cx);
             (
                 // A restart (reachable toggled) keeps the tabs on
@@ -463,8 +464,7 @@ impl Render for NoscatApp {
         if theme_pref == crate::paths::ThemePref::System {
             let system_dark = matches!(
                 window.appearance(),
-                gpui_kit::gpui::WindowAppearance::Dark
-                    | gpui_kit::gpui::WindowAppearance::VibrantDark
+                gpui_kit::gpui::WindowAppearance::Dark | gpui_kit::gpui::WindowAppearance::VibrantDark
             );
             if theme.mode.is_dark() != system_dark {
                 apply_theme(crate::paths::ThemePref::System, Some(window), cx);
@@ -527,11 +527,7 @@ impl Render for NoscatApp {
                         .border_color(dot)
                         .child(crate::ui::logo(26.)),
                 )
-                .child(
-                    Label::new(footer_name.clone())
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate(),
-                ),
+                .child(Label::new(footer_name.clone()).font_weight(FontWeight::SEMIBOLD).truncate()),
         );
 
         // One row style for every sidebar entry. Selected: a filled pill
@@ -556,9 +552,7 @@ impl Render for NoscatApp {
                 .text_color(if selected { theme.foreground } else { theme.muted_foreground })
                 .when(selected, |s| s.bg(theme.foreground.opacity(0.09)))
                 .hover(|s| s.bg(theme.foreground.opacity(0.06)).text_color(theme.foreground))
-                .when_some(tip, |r, tip| {
-                    r.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-                })
+                .when_some(tip, |r, tip| r.tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx)))
                 .child(Icon::new(icon).with_size(px(16.)))
                 .child(
                     Label::new(label)
@@ -603,12 +597,11 @@ impl Render for NoscatApp {
             .gap_0p5()
             .pb_3()
             .when(connected, |b| {
-                b.child(
-                    nav_row("nav-invite".into(), IconName::UserPlus, "Invite a device", false, 0, None)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            crate::views::devices::open_pairing_dialog(&this.session, window, cx);
-                        })),
-                )
+                b.child(nav_row("nav-invite".into(), IconName::UserPlus, "Invite a device", false, 0, None).on_click(
+                    cx.listener(|this, _, window, cx| {
+                        crate::views::devices::open_pairing_dialog(&this.session, window, cx);
+                    }),
+                ))
             })
             .child(
                 nav_row(
@@ -638,11 +631,7 @@ impl Render for NoscatApp {
                 .bg(theme.secondary)
                 .border_t_1()
                 .border_color(theme.border)
-                .child(
-                    Icon::new(IconName::TriangleAlert)
-                        .with_size(px(15.))
-                        .text_color(palette::warning()),
-                )
+                .child(Icon::new(IconName::TriangleAlert).with_size(px(15.)).text_color(palette::warning()))
                 .child(
                     div()
                         .id("error-text")
@@ -656,28 +645,21 @@ impl Render for NoscatApp {
                         ErrorAction::Connect => (if starting { "Connecting..." } else { "Connect" }, "error-connect"),
                         ErrorAction::OpenSettings => ("Open Settings", "error-settings"),
                     };
-                    Button::new(id)
-                        .label(label)
-                        .compact()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.session.update(cx, |s, cx| {
-                                match action {
-                                    ErrorAction::Connect => s.start_node(cx),
-                                    ErrorAction::OpenSettings => s.set_tab(Tab::Settings, cx),
-                                }
-                                s.clear_error(cx);
-                            });
-                        }))
+                    Button::new(id).label(label).compact().on_click(cx.listener(move |this, _, _, cx| {
+                        this.session.update(cx, |s, cx| {
+                            match action {
+                                ErrorAction::Connect => s.start_node(cx),
+                                ErrorAction::OpenSettings => s.set_tab(Tab::Settings, cx),
+                            }
+                            s.clear_error(cx);
+                        });
+                    }))
                 }))
-                .child(
-                    Button::new("dismiss-error")
-                        .icon(IconName::X)
-                        .ghost()
-                        .xsmall()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.session.update(cx, |s, cx| s.clear_error(cx));
-                        })),
-                )
+                .child(Button::new("dismiss-error").icon(IconName::X).ghost().xsmall().on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.session.update(cx, |s, cx| s.clear_error(cx));
+                    },
+                )))
                 .into_any_element()
         });
 
@@ -716,15 +698,13 @@ impl Render for NoscatApp {
                             .when(connected || active == Tab::Settings, |s| {
                                 s.child(self.page_header(if connected { active } else { Tab::Settings }, cx))
                             })
-                            .child(
-                                div().flex_1().min_h_0().child(if connected {
-                                    self.render_active(cx)
-                                } else if active == Tab::Settings {
-                                    self.settings.clone().into_any_element()
-                                } else {
-                                    self.join.clone().into_any_element()
-                                }),
-                            ),
+                            .child(div().flex_1().min_h_0().child(if connected {
+                                self.render_active(cx)
+                            } else if active == Tab::Settings {
+                                self.settings.clone().into_any_element()
+                            } else {
+                                self.join.clone().into_any_element()
+                            })),
                     ),
             )
             .children(error_footer)
