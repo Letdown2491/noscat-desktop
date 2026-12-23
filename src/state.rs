@@ -1107,6 +1107,9 @@ impl Session {
                 s.listen_port = None;
                 s.tab = Tab::Devices;
                 s.settings.mesh_name = None;
+                // Another mesh's devices were never agreed to.
+                s.settings.share_screen = false;
+                s.settings.screen_token = None;
                 let _ = s.settings.store();
                 // The next join runs on a new identity (created now so the
                 // join screen can show it).
@@ -1692,7 +1695,12 @@ impl Session {
             | Event::TerminalOpened { .. }
             | Event::TerminalClosed { .. }
             | Event::TerminalOutput { .. }
-            | Event::TerminalExited { .. } => {
+            | Event::TerminalExited { .. }
+            | Event::ScreenWaiting { .. }
+            | Event::ScreenOpened { .. }
+            | Event::ScreenInput { .. }
+            | Event::ScreenClosed { .. }
+            | Event::ScreenInputEnded { .. } => {
                 effects.push(Effect::Control(ev));
             }
             Event::TunnelUp { .. } => {}

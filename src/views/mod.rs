@@ -40,6 +40,11 @@ pub fn root_view(window: &mut Window, cx: &mut gpui_kit::gpui::Context<NoscatApp
     NoscatApp::new(shared_session(cx), window, cx)
 }
 
+/// Stop the device watching this screen (the tray's menu).
+pub fn stop_watching(cx: &mut App) {
+    shared_session(cx).update(cx, |s, cx| s.stop_watching(cx));
+}
+
 /// Bring the main window forward (an access request needs an answer), or
 /// reopen it when it was closed to the tray. Terminal windows don't count.
 pub fn show_main_window(cx: &mut App) {

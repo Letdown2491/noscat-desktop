@@ -187,7 +187,7 @@ closes.
 - `src/tray.rs`: StatusNotifier tray (Linux first): show/hide window, quit.
   The node keeps running when the window closes, like Android's foreground
   service. `tray::set_hosting` turns the icon amber while a member has a
-  terminal open here. Show goes through `views::show_main_window`, which
+  terminal open here or watches the screen (then its menu also has Stop). Show goes through `views::show_main_window`, which
   finds the main window by `Session::main_window` (terminal windows are
   windows too) or reopens it.
 - `src/views/terminal.rs`: the terminal window on a member (0.6). The
@@ -206,12 +206,13 @@ closes.
   the window. Dropping the view drops the `TerminalHandle`, which ends the
   session. Overlays: "Opening a terminal on X", "Waiting for X to
   approve", and the end text with Close.
+- `src/screen/` and `native/` (0.12.0): sharing this computer's screen, view only so far, Linux only (`screen_none.rs` elsewhere). `mod.rs`: `choose` (the desktop portal's prompt, run when the user turns sharing on, never first at a session, since nobody may be at the computer), `Host` (the client's `ScreenHost`) and the session loop: the newest picture waits while the viewer is behind or the rate limit holds, those between are skipped, and a still picture is sent again a few times to sharpen it. `video.rs`: conversion (BT.601), scaling down, the encoder and its bitrate (`Rate`). `native/capture.c`: PipeWire, loaded with `dlopen` when first needed so the app starts without it; it must build with 0.3.48's headers (Ubuntu 22.04, where releases are built) and Alpine's. `native/encode.c`: libvpx, which `build.rs` builds from source with only the VP8 encoder (needs make, perl, nasm). The portal's restore token (`Settings::screen_token`) is good for one session, and each session saves the next.
 - `src/views/access.rs`: the Access page (0.10.0), tabs in `ControlState::page` (`AccessPage`): Devices (a list with a summary each; the chosen device, `ControlState::selected`, has its Block switch, its group rules with the rest greyed while blocked, and a checkbox per service read from the service's rule, editable only for chosen devices: a device's page never changes a service's rule), Services (Everyone, Chosen devices with a toggle per device, Nobody), Activity (waiting asks with their answers, open streams with Disconnect and hosted terminals with End, refusals with Open rules and Clear, ended terminal sessions) and Defaults (the group rules for devices without their own; a change that affects any device names them in a confirmation, and Allow for the terminal warns). `Session::open_access(page, device)` opens it from the Services rows, the Devices menu and Settings.
 - `src/state/control.rs`: `ControlState` on the session: terminal windows
   by session id (output or exit that beats the start result is held and
   replayed), access asks (`AccessRequest` raises the main window; the
   shell's strip answers with `answer_access`), hosted sessions (the shell's
-  strip with End, `end_hosted`), refusals per member (the Devices button
+  strip with End, `end_hosted`), the member watching the screen (`watching`, the strip with Stop, a notification at each start; `set_share_screen` turns sharing on and off), refusals per member (the Devices button
   dims), and the rules, custom set, blocks, service rules, refusals, open streams and STUN list (`refresh_access`; `refresh_activity` for the last two, on `AccessRefused` and an answered ask). `after_start` turns access prompts on: this app
   answers asks, so a member's control can ask instead of being refused.
   Every client call here runs on the background executor.

@@ -96,6 +96,27 @@ secret-service = { version = "5", default-features = false, features = ["rt-toki
 # toolkit's clipboard needs the focused window (src/clipboard.rs).
 wl-clipboard-rs = "0.9"
 
+# Sharing the screen (0.12.0, `src/screen/`): the desktop portal's screen
+# cast (ashpd is in the tree through the file picker) and the conversion to
+# the encoder's colours.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["screencast"] }
+futures-util = { version = "0.3", default-features = false }
+yuv = { version = "0.8", default-features = false, features = ["avx", "sse", "rdm"] }
+
+# build.rs: the capture and encoder in `native/`. libvpx's source is pinned:
+# this copy was compared with the release tag of the same version.
+[target.'cfg(target_os = "linux")'.build-dependencies]
+cc = "1"
+pkg-config = "0.3"
+hwcodec-libvpx-src = "=0.1.0"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[patch.crates-io]
+# DEVELOPMENT of 0.12.0: the checkout beside this one. A release takes
+# noscat from crates.io again.
+noscat-client = { path = "../noscat/crates/noscat-client" }
+noscat-core = { path = "../noscat/crates/noscat-core" }

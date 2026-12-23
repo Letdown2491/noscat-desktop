@@ -4,9 +4,11 @@
 //! on the background executor (AGENTS.md); results come back as updates.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Instant;
 
 use gpui_kit::gpui::{Context, WeakEntity};
+use noscat_client::screen::ScreenHost;
 use noscat_client::{
     AccessAnswer, AccessGroup, AccessOutcome, AccessRefusal, AccessRule, AccessRules, Event, OpenStream, ServiceAccess,
 };
@@ -29,6 +31,14 @@ pub struct AccessAsk {
 /// A terminal a member has open on this computer.
 #[derive(Debug, Clone)]
 pub struct Hosted {
+    pub id: u64,
+    pub peer: String,
+    pub started: Instant,
+}
+
+/// The member seeing this computer's screen (0.12.0).
+#[derive(Debug, Clone)]
+pub struct Watching {
     pub id: u64,
     pub peer: String,
     pub started: Instant,
@@ -58,6 +68,10 @@ pub struct ControlState {
     early_exit: BTreeMap<u64, String>,
     pub asks: Vec<AccessAsk>,
     pub hosted: Vec<Hosted>,
+    /// One at a time.
+    pub watching: Option<Watching>,
+    /// The desktop's prompt for the screen to share is open.
+    pub choosing_screen: bool,
     pub recent: Vec<Ended>,
     /// Members that refused this computer a terminal, with the reason
     /// (the Devices row greys its Terminal button and says why).
@@ -140,6 +154,8 @@ pub fn rule_of(rules: &AccessRules, group: AccessGroup) -> AccessRule {
         AccessGroup::Send => rules.send,
         AccessGroup::Services => rules.services,
         AccessGroup::Control => rules.control,
+        AccessGroup::Screen => rules.screen,
+        AccessGroup::ScreenControl => rules.screen_control,
     }
 }
 
@@ -147,7 +163,94 @@ impl Session {
     /// Once a client runs: this app answers access asks, so control can
     /// ask instead of refusing; then load the rules.
     pub(super) fn after_start(&mut self, cx: &mut Context<Self>) {
-        self.on_client(cx, |c| c.set_access_prompts(true), |s, (), cx| s.refresh_access(cx));
+        let host = self.settings.share_screen.then(|| self.screen_host(cx));
+        self.on_client(
+            cx,
+            |c| {
+                c.set_access_prompts(true);
+                if host.is_some() {
+                    c.share_screen(host);
+                }
+            },
+            |s, (), cx| s.refresh_access(cx),
+        );
+    }
+
+    /// The screen to share, opened with the saved token; the token each
+    /// session brings is saved in its place.
+    fn screen_host(&mut self, cx: &mut Context<Self>) -> Arc<dyn ScreenHost> {
+        let (tx, rx) = async_channel::unbounded();
+        cx.spawn(async move |this, cx| {
+            while let Ok(token) = rx.recv().await {
+                let saved = this.update(cx, |s, _| {
+                    // Turned off meanwhile: nothing to keep.
+                    if s.settings.share_screen {
+                        s.settings.screen_token = token;
+                        let _ = s.settings.store();
+                    }
+                });
+                if saved.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Arc::new(crate::screen::Host::new(self.settings.screen_token.clone(), tx))
+    }
+
+    /// Let other devices ask to see this computer's screen, or stop. On:
+    /// the desktop asks which screen first, now, while somebody is here.
+    pub fn set_share_screen(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.control.choosing_screen || self.settings.share_screen == on {
+            return;
+        }
+        if !on {
+            self.settings.share_screen = false;
+            self.settings.screen_token = None;
+            let _ = self.settings.store();
+            cx.notify();
+            self.on_client(cx, |c| c.share_screen(None), |_, (), _| {});
+            return;
+        }
+        self.control.choosing_screen = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let chosen = cx.background_executor().spawn(async { crate::screen::choose() }).await;
+            let _ = this.update(cx, |s, cx| {
+                s.control.choosing_screen = false;
+                match chosen {
+                    Ok(token) => {
+                        s.settings.share_screen = true;
+                        s.settings.screen_token = token;
+                        if let Err(e) = s.settings.store() {
+                            s.last_error = Some(format!("could not save settings: {e}"));
+                        }
+                        let host = s.screen_host(cx);
+                        s.on_client(cx, |c| c.share_screen(Some(host)), |_, (), _| {});
+                    }
+                    Err(why) => s.last_error = Some(why),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Stop the member watching this screen.
+    pub fn stop_watching(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.control.watching.as_ref().map(|w| w.id) else { return };
+        self.on_client(
+            cx,
+            move |c| {
+                c.end_screen(id);
+            },
+            |_, (), _| {},
+        );
+    }
+
+    /// The tray icon says when a member has a terminal here or watches.
+    fn show_hosting(&self) {
+        crate::tray::set_hosting(!self.control.hosted.is_empty(), self.control.watching.is_some());
     }
 
     /// The client stopped: its hosted sessions and asks went with it.
@@ -166,10 +269,9 @@ impl Session {
         }
         self.control.early_output.clear();
         self.control.early_exit.clear();
-        if !self.control.hosted.is_empty() {
-            self.control.hosted.clear();
-            crate::tray::set_hosting(false);
-        }
+        self.control.hosted.clear();
+        self.control.watching = None;
+        self.show_hosting();
     }
 
     /// Reload rules, blocks, service rules, Activity and STUN servers.
@@ -467,17 +569,12 @@ impl Session {
                 }
             }
             Event::TerminalOpened { id, peer } => {
-                let first = self.control.hosted.is_empty();
                 self.control.hosted.push(Hosted { id, peer, started: Instant::now() });
-                if first {
-                    crate::tray::set_hosting(true);
-                }
+                self.show_hosting();
             }
             Event::TerminalClosed { id, peer, secs, error } => {
                 self.control.hosted.retain(|h| h.id != id);
-                if self.control.hosted.is_empty() {
-                    crate::tray::set_hosting(false);
-                }
+                self.show_hosting();
                 self.control.recent.insert(0, Ended { peer: peer.clone(), secs, ended: Instant::now() });
                 self.control.recent.truncate(RECENT);
                 if let Some(e) = error {
@@ -488,6 +585,22 @@ impl Session {
                     );
                     self.last_error = Some(self.scrub_npubs(&msg));
                 }
+            }
+            Event::ScreenOpened { id, peer } => {
+                // Said even with the window closed, whether it was asked
+                // about or not.
+                super::notify(
+                    format!("{} is watching this screen", self.peer_name(&peer)),
+                    format!("Stop it from {} or its tray icon.", crate::APP_NAME),
+                );
+                self.control.watching = Some(Watching { id, peer, started: Instant::now() });
+                self.show_hosting();
+            }
+            Event::ScreenClosed { id, .. } => {
+                if self.control.watching.as_ref().is_some_and(|w| w.id == id) {
+                    self.control.watching = None;
+                }
+                self.show_hosting();
             }
             Event::TerminalOutput { session, data } => {
                 match self.control.viewers.iter().find(|v| v.session == Some(session)) {

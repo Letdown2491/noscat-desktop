@@ -118,7 +118,9 @@ the top of the window (brought forward, or reopened from the tray) asks
 after a minute. While a device has a terminal open here, a strip names it
 with **End**, and the tray icon turns amber.
 
-The **Access** page (in the sidebar, with a badge while a request waits) decides who may do what to this computer, in four tabs. **Devices** lists the other devices with a summary each; choose one to set what it may do (send things, open a terminal, use services; allow, ask or block), which of this computer's services it may use, and **Block**, which refuses everything from it without removing it from the mesh and keeps its rules for when you unblock it. **Use the defaults** drops a device's own rules. **Services** sets who may use each service: everyone, chosen devices or nobody. **Activity** lists waiting requests, what is open now (with Disconnect or End) and what was refused in the last 7 days. **Defaults** sets the rules for devices without their own, and names the devices a change affects before making it. Allowing a terminal warns first: a device with one can do anything you can here. The rules stay on this computer; no other device sees them. Settings shows a one-line summary with **Open Access**, and a device's menu on the Devices page has **Access for this device** and **Block**.
+**Share this screen** (Settings, Linux) lets your other devices ask to see this computer's screen. It is off until you turn it on, and your desktop then asks which screen to share. A device that wants to look asks first, in the same strip as a terminal does; under Access you can let a chosen device look without asking, but never every device at once. While one is watching, a strip names it with **Stop**, the tray icon turns amber, and a notification tells you when it starts. One device can watch at a time, and it can only look. Sharing needs PipeWire and a desktop portal, which nearly every Wayland desktop has.
+
+The **Access** page (in the sidebar, with a badge while a request waits) decides who may do what to this computer, in four tabs. **Devices** lists the other devices with a summary each; choose one to set what it may do (send things, open a terminal, see this screen, use services; allow, ask or block), which of this computer's services it may use, and **Block**, which refuses everything from it without removing it from the mesh and keeps its rules for when you unblock it. **Use the defaults** drops a device's own rules. **Services** sets who may use each service: everyone, chosen devices or nobody. **Activity** lists waiting requests, what is open now (with Disconnect or End) and what was refused in the last 7 days. **Defaults** sets the rules for devices without their own, and names the devices a change affects before making it. Allowing a terminal warns first: a device with one can do anything you can here. The rules stay on this computer; no other device sees them. Settings shows a one-line summary with **Open Access**, and a device's menu on the Devices page has **Access for this device** and **Block**.
 
 ## Presence
 
@@ -226,8 +228,8 @@ Built with GPUI (through gpui-kit) in pure Rust. It embeds the
 `noscat-client` crate directly (from crates.io), so there is no protocol code here. [AGENTS.md](AGENTS.md) describes the code in detail.
 
 Plain cargo works wherever a Rust toolchain exists (on Linux with the
-fontconfig, freetype, xkbcommon, xcb, Wayland and Vulkan development
-packages installed):
+fontconfig, freetype, xkbcommon, xcb, Wayland, Vulkan and PipeWire development
+packages installed, and make, perl and nasm for the video encoder):
 
 ```
 cargo build --release

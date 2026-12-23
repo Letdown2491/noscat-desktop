@@ -14,9 +14,9 @@ license="MIT"
 # abuild's scan of the binary. These ones are loaded at run time, so the
 # scan cannot see them: Wayland, EGL and the Vulkan loader. The app
 # cannot start without a font, and DejaVu Sans Mono is the terminal's.
-depends="wayland-libs-client wayland-libs-egl mesa-egl vulkan-loader font-dejavu"
+depends="wayland-libs-client wayland-libs-egl mesa-egl vulkan-loader font-dejavu pipewire-libs"
 makedepends="pkgconf fontconfig-dev freetype-dev libxkbcommon-dev
-	libxcb-dev wayland-dev vulkan-loader-dev"
+	libxcb-dev wayland-dev vulkan-loader-dev pipewire-dev perl nasm bash diffutils"
 # CI builds and tests the app on glibc; this package only builds it.
 options="!check net"
 source="$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"

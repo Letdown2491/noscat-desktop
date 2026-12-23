@@ -6,6 +6,11 @@ mod keystore;
 mod mesh;
 mod palette;
 mod paths;
+#[cfg(target_os = "linux")]
+mod screen;
+#[cfg(not(target_os = "linux"))]
+#[path = "screen_none.rs"]
+mod screen;
 mod state;
 mod timefmt;
 #[cfg(freedesktop)]

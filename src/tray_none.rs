@@ -5,7 +5,7 @@ use gpui_kit::gpui::App;
 
 pub fn init(_cx: &mut App) {}
 
-pub fn set_hosting(_on: bool) {}
+pub fn set_hosting(_terminal: bool, _screen: bool) {}
 
 pub fn available() -> bool {
     false

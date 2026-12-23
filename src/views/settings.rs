@@ -444,6 +444,28 @@ impl Render for SettingsView {
         network_rows.push(keys_row.into_any_element());
         let network = card("Network", network_rows, border, surface, muted);
 
+        // Screen: only where it can be shared.
+        let screen = crate::screen::available().then(|| {
+            let (on, choosing) = (session.settings.share_screen, session.control.choosing_screen);
+            let detail = if choosing {
+                "Choose the screen in your desktop's own window."
+            } else if on && session.settings.screen_token.is_none() {
+                "Your desktop asks which screen each time a device connects, so somebody has to be here."
+            } else if on {
+                "Devices ask first, unless you allow one under Access. You always see who is watching."
+            } else {
+                "Let your other devices ask to see this screen."
+            };
+            let switch = Switch::new("share-screen").checked(on || choosing).disabled(choosing).on_click(cx.listener(
+                |this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.session.update(cx, |s, cx| s.set_share_screen(on, cx));
+                },
+            ));
+            let rows = vec![row("Share this screen", Some(detail.into()), switch, muted).into_any_element()];
+            card("Screen", rows, border, surface, muted)
+        });
+
         // Appearance: system / light / dark, segmented.
         let theme_pref = session.settings.theme;
         let segments = div().flex().flex_row().gap_1().children({
@@ -568,6 +590,7 @@ impl Render for SettingsView {
                     .child(this_computer)
                     .child(network)
                     .child(access)
+                    .children(screen)
                     .child(appearance)
                     .child(storage)
                     .child(danger),

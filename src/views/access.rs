@@ -56,12 +56,17 @@ fn group_title(group: AccessGroup) -> (&'static str, &'static str, IconName) {
     match group {
         AccessGroup::Send => ("Send things", "Files, chat and clipboard", IconName::Send),
         AccessGroup::Control => ("Open a terminal", "A shell on this computer, as you", IconName::SquareTerminal),
+        AccessGroup::Screen => ("See this screen", "While sharing it is on in Settings", IconName::Monitor),
+        AccessGroup::ScreenControl => {
+            ("Control this screen", "Mouse and keyboard, on the screen it sees", IconName::MousePointer)
+        }
         AccessGroup::Services => ("Use services", "Then each service's own rule decides", IconName::Server),
     }
 }
 
-/// The groups in the order the page shows them.
-const GROUPS: [AccessGroup; 3] = [AccessGroup::Send, AccessGroup::Control, AccessGroup::Services];
+/// The groups in the order the page shows them. Not ScreenControl: this app
+/// takes no input yet.
+const GROUPS: [AccessGroup; 4] = [AccessGroup::Send, AccessGroup::Control, AccessGroup::Screen, AccessGroup::Services];
 
 /// "Send allowed, terminal asks, services blocked": a device's own rules.
 fn summary(rules: &AccessRules) -> String {
@@ -70,7 +75,13 @@ fn summary(rules: &AccessRules) -> String {
         AccessRule::Ask => "asks",
         AccessRule::Deny => "blocked",
     };
-    format!("Send {}, terminal {}, services {}", word(rules.send), word(rules.control), word(rules.services))
+    format!(
+        "Send {}, terminal {}, screen {}, services {}",
+        word(rules.send),
+        word(rules.control),
+        word(rules.screen),
+        word(rules.services)
+    )
 }
 
 fn section(title: impl Into<SharedString>, muted: Hsla) -> Div {
@@ -112,8 +123,13 @@ impl AccessView {
         current: AccessRule,
         cx: &mut Context<Self>,
     ) -> Div {
-        let mut options = vec![AccessRule::Allow];
-        if group == AccessGroup::Control {
+        let mut options = Vec::new();
+        // The screen is allowed to chosen devices only: one added later
+        // must not see it by itself.
+        if who.is_some() || !matches!(group, AccessGroup::Screen | AccessGroup::ScreenControl) {
+            options.push(AccessRule::Allow);
+        }
+        if group.can_ask() {
             options.push(AccessRule::Ask);
         }
         options.push(AccessRule::Deny);
@@ -204,6 +220,24 @@ impl AccessView {
                         .description(terminal_warning)
                         .show_cancel(true)
                         .ok_text("Allow terminal")
+                        .ok_variant(ButtonVariant::Danger)
+                        .on_ok(move |_, _, cx| {
+                            apply(cx);
+                            true
+                        })
+                });
+            }
+            n if group == AccessGroup::Screen && rule == AccessRule::Allow => {
+                let heading = format!("Let {n} see this screen without asking?");
+                window.open_alert_dialog(cx, move |alert, _, _| {
+                    let apply = apply.clone();
+                    alert
+                        .title(heading.clone())
+                        .description(
+                            "It can look at any time while sharing is on, also when you are away. You are told each time it does.",
+                        )
+                        .show_cancel(true)
+                        .ok_text("Allow")
                         .ok_variant(ButtonVariant::Danger)
                         .on_ok(move |_, _, cx| {
                             apply(cx);
@@ -536,7 +570,7 @@ impl AccessView {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let (border, surface) = (theme.border, theme.background);
-        let (asks, open, hosted, refusals, recent) = {
+        let (asks, open, hosted, refusals, recent, watching) = {
             let s = self.session.read(cx);
             let asks: Vec<_> = s
                 .control
@@ -571,7 +605,8 @@ impl AccessView {
                 .collect();
             let recent: Vec<_> =
                 s.control.recent.iter().map(|e| (s.peer_name(&e.peer), e.secs, e.ended.elapsed().as_secs())).collect();
-            (asks, open, hosted, refusals, recent)
+            let watching = s.control.watching.as_ref().map(|w| (s.peer_name(&w.peer), w.started.elapsed().as_secs()));
+            (asks, open, hosted, refusals, recent, watching)
         };
         let mut out = div().flex().flex_col().gap_5().w_full();
 
@@ -583,6 +618,8 @@ impl AccessView {
                     AccessGroup::Control => format!("{who} wants to open a terminal"),
                     AccessGroup::Services => format!("{who} wants to use a service"),
                     AccessGroup::Send => format!("{who} wants to send something"),
+                    AccessGroup::Screen => format!("{who} wants to see this screen"),
+                    AccessGroup::ScreenControl => format!("{who} wants to control this screen"),
                 };
                 let answer = |label: &'static str, a: AccessAnswer, cx: &mut Context<Self>| {
                     Button::new(SharedString::from(format!("act-{id}-{label}"))).label(label).compact().on_click(
@@ -651,6 +688,22 @@ impl AccessView {
                 .into_any_element(),
             );
         }
+        if let Some((who, secs)) = watching {
+            let end = Button::new("activity-stop-watching")
+                .label("Stop")
+                .compact()
+                .danger()
+                .on_click(cx.listener(|this, _, _, cx| this.session.update(cx, |s, cx| s.stop_watching(cx))));
+            rows.push(
+                crate::ui::row(
+                    None,
+                    Label::new(format!("{who} is watching this screen")),
+                    Some(muted_line(format!("For {}", span(secs)), muted)),
+                    end,
+                )
+                .into_any_element(),
+            );
+        }
         let refresh = Button::new("activity-refresh")
             .icon(IconName::RefreshCw)
             .ghost()
@@ -678,6 +731,8 @@ impl AccessView {
                 (AccessGroup::Send, None) => "sending".into(),
                 (AccessGroup::Services, None) => "services".into(),
                 (AccessGroup::Control, None) => "terminal".into(),
+                (AccessGroup::Screen, None) => "seeing this screen".into(),
+                (AccessGroup::ScreenControl, None) => "controlling this screen".into(),
             };
             let times = if *count == 1 { "once".to_string() } else { format!("{count} times") };
             let why = if *blocked { " Blocked." } else { "" };

@@ -265,20 +265,30 @@ impl NoscatApp {
     /// and an open session must never be invisible.
     fn control_strips(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
-        let (asks, hosted) = {
+        let (asks, hosted, watching) = {
             let session = self.session.read(cx);
             let asks: Vec<_> =
                 session.control.asks.iter().map(|a| (a.id, session.peer_name(&a.peer), a.group, a.asked)).collect();
             let hosted: Vec<_> =
                 session.control.hosted.iter().map(|h| (h.id, session.peer_name(&h.peer), h.started)).collect();
-            (asks, hosted)
+            let watching = session.control.watching.as_ref().map(|w| (session.peer_name(&w.peer), w.started));
+            (asks, hosted, watching)
         };
         let mut out = Vec::new();
         for (id, who, group, asked) in asks {
+            use noscat_client::AccessGroup;
             let what = match group {
-                noscat_client::AccessGroup::Control => format!("{who} wants to open a terminal on this computer"),
-                noscat_client::AccessGroup::Services => format!("{who} wants to use this computer's services"),
-                noscat_client::AccessGroup::Send => format!("{who} wants to send this computer something"),
+                AccessGroup::Control => format!("{who} wants to open a terminal on this computer"),
+                AccessGroup::Screen => format!("{who} wants to see this computer's screen"),
+                AccessGroup::ScreenControl => format!("{who} wants to control this computer's screen"),
+                AccessGroup::Services => format!("{who} wants to use this computer's services"),
+                AccessGroup::Send => format!("{who} wants to send this computer something"),
+            };
+            let (means, icon) = match group {
+                AccessGroup::Control => ("It runs as you, with your files.", IconName::SquareTerminal),
+                AccessGroup::Screen => ("It sees everything on it until you stop it.", IconName::Monitor),
+                AccessGroup::ScreenControl => ("It can do anything you can here.", IconName::Monitor),
+                AccessGroup::Services | AccessGroup::Send => ("", IconName::Monitor),
             };
             let left = 60u64.saturating_sub(asked.elapsed().as_secs());
             let answer = |label: &'static str, key: String, a: noscat_client::AccessAnswer, cx: &mut Context<Self>| {
@@ -299,7 +309,7 @@ impl NoscatApp {
                     .bg(palette::warning().opacity(0.14))
                     .border_b_1()
                     .border_color(palette::warning().opacity(0.5))
-                    .child(Icon::new(IconName::SquareTerminal).with_size(px(18.)).text_color(palette::warning()))
+                    .child(Icon::new(icon).with_size(px(18.)).text_color(palette::warning()))
                     .child(
                         div()
                             .flex()
@@ -308,11 +318,9 @@ impl NoscatApp {
                             .min_w_0()
                             .child(Label::new(what).font_weight(FontWeight::MEDIUM))
                             .child(
-                                Label::new(format!(
-                                    "It runs as you, with your files. Refused automatically in {left} s."
-                                ))
-                                .text_sm()
-                                .text_color(theme.muted_foreground),
+                                Label::new(format!("{means} Refused automatically in {left} s."))
+                                    .text_sm()
+                                    .text_color(theme.muted_foreground),
                             ),
                     )
                     .child(answer("Deny", format!("ask-deny-{id}"), noscat_client::AccessAnswer::Deny, cx).ghost())
@@ -354,6 +362,36 @@ impl NoscatApp {
                                 this.session.update(cx, |s, cx| s.end_hosted(id, cx));
                             })),
                     )
+                    .into_any_element(),
+            );
+        }
+        if let Some((who, started)) = watching {
+            let mins = started.elapsed().as_secs() / 60;
+            let since = if mins == 0 { "just now".to_string() } else { format!("for {mins} min") };
+            out.push(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .px_5()
+                    .py_2()
+                    .bg(palette::warning().opacity(0.14))
+                    .border_b_1()
+                    .border_color(palette::warning().opacity(0.5))
+                    .child(Icon::new(IconName::Monitor).with_size(px(16.)).text_color(palette::warning()))
+                    .child(
+                        Label::new(format!("{who} is watching this screen ({since})"))
+                            .text_sm()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .child(Button::new("stop-watching").label("Stop").danger().compact().on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.session.update(cx, |s, cx| s.stop_watching(cx));
+                        },
+                    )))
                     .into_any_element(),
             );
         }
@@ -444,7 +482,7 @@ impl Render for NoscatApp {
                     let more = this.update(cx, |this, cx| {
                         cx.notify();
                         let c = &this.session.read(cx).control;
-                        let more = !c.asks.is_empty() || !c.hosted.is_empty();
+                        let more = !c.asks.is_empty() || !c.hosted.is_empty() || c.watching.is_some();
                         if !more {
                             this.ticking = false;
                         }

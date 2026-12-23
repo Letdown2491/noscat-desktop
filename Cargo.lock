@@ -4155,6 +4155,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
 
 [[package]]
+name = "hwcodec-libvpx-src"
+version = "0.1.0+1.15.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2562071f786dfb7ef5fec498ddff1cf63b1cc64d3dc8268cb2401317103f9fdd"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5700,8 +5706,6 @@ dependencies = [
 [[package]]
 name = "noscat-client"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c4462ebfc5a231df2a3c84a9e96a8274b0e83721daa2ce72ec9539cc3fe74c9"
 dependencies = [
  "listeners",
  "noscat-core",
@@ -5720,8 +5724,6 @@ dependencies = [
 [[package]]
 name = "noscat-core"
 version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "192585548a560221f59743ea035cd44949282f7cbc298249b3220cf863f9bad5"
 dependencies = [
  "anyhow",
  "async-wsocket 0.17.0",
@@ -5765,12 +5767,16 @@ version = "0.11.1"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
+ "ashpd",
  "async-channel",
  "base64 0.22.1",
+ "cc",
  "dirs 6.0.0",
+ "futures-util",
  "getrandom 0.3.4",
  "gpui-kit",
  "gpui-kit-assets",
+ "hwcodec-libvpx-src",
  "image",
  "jiff",
  "ksni",
@@ -5778,6 +5784,7 @@ dependencies = [
  "noscat-core",
  "nostr 0.45.8",
  "notify-rust",
+ "pkg-config",
  "qrcode",
  "rfd",
  "rust-embed",
@@ -5787,13 +5794,12 @@ dependencies = [
  "tokio",
  "tracing-subscriber",
  "wl-clipboard-rs",
+ "yuv",
 ]
 
 [[package]]
 name = "noscat-fips-core"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe0a9bf5974ad1770f31d1c0754a50f1c6374c58580184451243aa627801cd11"
 dependencies = [
  "async-wsocket 0.13.2",
  "base64 0.22.1",
@@ -11413,6 +11419,15 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure 0.14.0",
+]
+
+[[package]]
+name = "yuv"
+version = "0.8.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "617aa725cf8a3c24f6d1664de9f8f778335e82c07f3e6ecf5630cb7bf2df8810"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]

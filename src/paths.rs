@@ -85,6 +85,14 @@ pub struct Settings {
     /// "port program", or "address:port" for a device on the network.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub never_suggest: Vec<String>,
+    /// Other devices may ask to see this computer's screen (0.12.0).
+    #[serde(default)]
+    pub share_screen: bool,
+    /// The desktop portal's token for the screen the user chose, so a
+    /// session starts without the desktop asking again. Good for one use;
+    /// each session brings the next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_token: Option<String>,
 }
 
 impl Default for Settings {
@@ -95,6 +103,8 @@ impl Default for Settings {
             reachable: false,
             mesh_name: None,
             never_suggest: Vec::new(),
+            share_screen: false,
+            screen_token: None,
         }
     }
 }

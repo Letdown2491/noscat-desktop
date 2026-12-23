@@ -15,6 +15,7 @@ use crate::views;
 /// Commands the tray sends into the GPUI app thread.
 pub enum Command {
     Show,
+    StopScreen,
     Quit,
 }
 
@@ -23,6 +24,8 @@ pub struct NoscatTray {
     /// A member has a terminal open on this computer: the icon turns
     /// amber, so it shows even with the window closed.
     hosting: bool,
+    /// A member is watching this screen: amber too, and the menu stops it.
+    watched: bool,
 }
 
 static HANDLE: OnceLock<ksni::blocking::Handle<NoscatTray>> = OnceLock::new();
@@ -33,12 +36,12 @@ pub fn available() -> bool {
     HANDLE.get().is_some()
 }
 
-/// Say whether a member has a terminal open here. Off the main thread:
+/// Say whether a member has a terminal open here, or watches the screen. Off the main thread:
 /// the tray update waits on its D-Bus service.
-pub fn set_hosting(on: bool) {
+pub fn set_hosting(terminal: bool, screen: bool) {
     if let Some(h) = HANDLE.get().cloned() {
         std::thread::spawn(move || {
-            h.update(|t| t.hosting = on);
+            h.update(|t| (t.hosting, t.watched) = (terminal, screen));
         });
     }
 }
@@ -49,7 +52,9 @@ impl ksni::Tray for NoscatTray {
     }
 
     fn title(&self) -> String {
-        if self.hosting {
+        if self.watched {
+            format!("{}: another device is watching this screen", crate::APP_NAME)
+        } else if self.hosting {
             format!("{}: a terminal is open on this computer", crate::APP_NAME)
         } else {
             crate::APP_NAME.into()
@@ -67,9 +72,10 @@ impl ksni::Tray for NoscatTray {
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        // 32x32 solid noscat green (amber while hosting a terminal),
+        // 32x32 solid noscat green (amber while hosting a terminal
+        // or being watched),
         // ARGB32 network byte order.
-        let pixel = if self.hosting { [0xff, 0xf5, 0x9e, 0x0b] } else { [0xff, 0x22, 0xc5, 0x5e] };
+        let pixel = if self.hosting || self.watched { [0xff, 0xf5, 0x9e, 0x0b] } else { [0xff, 0x22, 0xc5, 0x5e] };
         let mut data = Vec::with_capacity(32 * 32 * 4);
         for _ in 0..32 * 32 {
             data.extend_from_slice(&pixel);
@@ -78,7 +84,17 @@ impl ksni::Tray for NoscatTray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        vec![
+        let mut menu = Vec::new();
+        if self.watched {
+            menu.push(MenuItem::Standard(StandardItem {
+                label: "Stop sharing this screen now".into(),
+                activate: Box::new(|tray: &mut Self| {
+                    let _ = tray.tx.send_blocking(Command::StopScreen);
+                }),
+                ..Default::default()
+            }));
+        }
+        menu.extend([
             MenuItem::Standard(StandardItem {
                 label: format!("Show {}", crate::APP_NAME),
                 activate: Box::new(|tray: &mut Self| {
@@ -94,7 +110,8 @@ impl ksni::Tray for NoscatTray {
                 }),
                 ..Default::default()
             }),
-        ]
+        ]);
+        menu
     }
 }
 
@@ -107,7 +124,7 @@ pub fn init(cx: &mut App) {
         use ksni::blocking::TrayMethods as _;
         // A missing StatusNotifierWatcher (headless, i3 without a tray,
         // ...) must not kill the app.
-        match (NoscatTray { tx, hosting: false }).spawn() {
+        match (NoscatTray { tx, hosting: false, watched: false }).spawn() {
             Ok(h) => {
                 let _ = HANDLE.set(h);
             }
@@ -119,6 +136,7 @@ pub fn init(cx: &mut App) {
         while let Ok(cmd) = rx.recv().await {
             match cmd {
                 Command::Show => show_window(cx),
+                Command::StopScreen => cx.update(views::stop_watching),
                 Command::Quit => {
                     cx.update(|cx| cx.quit());
                     break;
