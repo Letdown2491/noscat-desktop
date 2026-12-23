@@ -42,6 +42,8 @@ pub struct Watching {
     pub id: u64,
     pub peer: String,
     pub started: Instant,
+    /// It acts on the screen, too.
+    pub controls: bool,
 }
 
 /// A hosted session that ended, for Settings.
@@ -243,6 +245,18 @@ impl Session {
             cx,
             move |c| {
                 c.end_screen(id);
+            },
+            |_, (), _| {},
+        );
+    }
+
+    /// Take the mouse and keyboard back; the member may go on watching.
+    pub fn stop_controlling(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.control.watching.as_ref().map(|w| w.id) else { return };
+        self.on_client(
+            cx,
+            move |c| {
+                c.end_screen_input(id);
             },
             |_, (), _| {},
         );
@@ -593,8 +607,19 @@ impl Session {
                     format!("{} is watching this screen", self.peer_name(&peer)),
                     format!("Stop it from {} or its tray icon.", crate::APP_NAME),
                 );
-                self.control.watching = Some(Watching { id, peer, started: Instant::now() });
+                self.control.watching = Some(Watching { id, peer, started: Instant::now(), controls: false });
                 self.show_hosting();
+            }
+            Event::ScreenInput { id, peer, on } => {
+                if on {
+                    super::notify(
+                        format!("{} is controlling this screen", self.peer_name(&peer)),
+                        format!("Stop it from {} or its tray icon.", crate::APP_NAME),
+                    );
+                }
+                if let Some(w) = self.control.watching.as_mut().filter(|w| w.id == id) {
+                    w.controls = on;
+                }
             }
             Event::ScreenClosed { id, .. } => {
                 if self.control.watching.as_ref().is_some_and(|w| w.id == id) {

@@ -103,6 +103,15 @@ wl-clipboard-rs = "0.9"
 ashpd = { version = "0.13", default-features = false, features = ["screencast"] }
 futures-util = { version = "0.3", default-features = false }
 yuv = { version = "0.8", default-features = false, features = ["avx", "sse", "rdm"] }
+# Controlling it: the virtual mouse and keyboard, and the layout to type
+# with. All but the misc protocols are in the tree through the toolkit.
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+xkbcommon = { version = "0.8", default-features = false }
+rustix = { version = "1", features = ["fs"] }
+libc = "0.2"
 
 # build.rs: the capture and encoder in `native/`. libvpx's source is pinned:
 # this copy was compared with the release tag of the same version.

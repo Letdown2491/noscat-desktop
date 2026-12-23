@@ -271,7 +271,8 @@ impl NoscatApp {
                 session.control.asks.iter().map(|a| (a.id, session.peer_name(&a.peer), a.group, a.asked)).collect();
             let hosted: Vec<_> =
                 session.control.hosted.iter().map(|h| (h.id, session.peer_name(&h.peer), h.started)).collect();
-            let watching = session.control.watching.as_ref().map(|w| (session.peer_name(&w.peer), w.started));
+            let watching =
+                session.control.watching.as_ref().map(|w| (session.peer_name(&w.peer), w.started, w.controls));
             (asks, hosted, watching)
         };
         let mut out = Vec::new();
@@ -365,7 +366,7 @@ impl NoscatApp {
                     .into_any_element(),
             );
         }
-        if let Some((who, started)) = watching {
+        if let Some((who, started, controls)) = watching {
             let mins = started.elapsed().as_secs() / 60;
             let since = if mins == 0 { "just now".to_string() } else { format!("for {mins} min") };
             out.push(
@@ -381,12 +382,22 @@ impl NoscatApp {
                     .border_color(palette::warning().opacity(0.5))
                     .child(Icon::new(IconName::Monitor).with_size(px(16.)).text_color(palette::warning()))
                     .child(
-                        Label::new(format!("{who} is watching this screen ({since})"))
-                            .text_sm()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate(),
+                        Label::new(format!(
+                            "{who} is {} this screen ({since})",
+                            if controls { "controlling" } else { "watching" }
+                        ))
+                        .text_sm()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate(),
                     )
+                    .children(controls.then(|| {
+                        Button::new("stop-controlling").label("Stop control").compact().on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.session.update(cx, |s, cx| s.stop_controlling(cx));
+                            },
+                        ))
+                    }))
                     .child(Button::new("stop-watching").label("Stop").danger().compact().on_click(cx.listener(
                         |this, _, _, cx| {
                             this.session.update(cx, |s, cx| s.stop_watching(cx));

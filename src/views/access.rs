@@ -64,9 +64,16 @@ fn group_title(group: AccessGroup) -> (&'static str, &'static str, IconName) {
     }
 }
 
-/// The groups in the order the page shows them. Not ScreenControl: this app
-/// takes no input yet.
-const GROUPS: [AccessGroup; 4] = [AccessGroup::Send, AccessGroup::Control, AccessGroup::Screen, AccessGroup::Services];
+/// The groups in the order the page shows them. Controlling the screen has a
+/// row only while the screen is shared, on a desktop that lets it be.
+fn groups(sharing: bool) -> Vec<AccessGroup> {
+    let mut out = vec![AccessGroup::Send, AccessGroup::Control, AccessGroup::Screen];
+    if sharing && crate::screen::takes_input() {
+        out.push(AccessGroup::ScreenControl);
+    }
+    out.push(AccessGroup::Services);
+    out
+}
 
 /// "Send allowed, terminal asks, services blocked": a device's own rules.
 fn summary(rules: &AccessRules) -> String {
@@ -163,11 +170,14 @@ impl AccessView {
     fn group_note(
         &self,
         group: AccessGroup,
-        current: AccessRule,
+        rules: &AccessRules,
         what: &'static str,
         cx: &Context<Self>,
     ) -> &'static str {
-        if !self.screen_off(group, cx) {
+        let (current, screen) = (rule_of(rules, group), rules.screen);
+        if group == AccessGroup::ScreenControl && screen == AccessRule::Deny {
+            "It can't, while it may not see this screen"
+        } else if !self.screen_off(group, cx) {
             what
         } else if !crate::screen::available() {
             "This computer can't share its screen"
@@ -290,6 +300,24 @@ impl AccessView {
                         )
                         .show_cancel(true)
                         .ok_text("Allow")
+                        .ok_variant(ButtonVariant::Danger)
+                        .on_ok(move |_, _, cx| {
+                            apply(cx);
+                            true
+                        })
+                });
+            }
+            n if group == AccessGroup::ScreenControl && rule == AccessRule::Allow => {
+                let heading = format!("Let {n} control this screen without asking?");
+                window.open_alert_dialog(cx, move |alert, _, _| {
+                    let apply = apply.clone();
+                    alert
+                        .title(heading.clone())
+                        .description(
+                            "While it sees this screen it can do anything you can on this computer, including change these rules, also when you are away.",
+                        )
+                        .show_cancel(true)
+                        .ok_text("Allow control")
                         .ok_variant(ButtonVariant::Danger)
                         .on_ok(move |_, _, cx| {
                             apply(cx);
@@ -450,12 +478,12 @@ impl AccessView {
 
         // What it may do.
         let mut rows = Vec::new();
-        for group in GROUPS {
+        for group in groups(self.session.read(cx).settings.share_screen) {
             let (title, what, icon) = group_title(group);
             let what = if group == AccessGroup::Services && rule_of(&rules, group) == AccessRule::Deny {
                 format!("{} can use none of this computer's services", d.name)
             } else {
-                self.group_note(group, rule_of(&rules, group), what, cx).to_string()
+                self.group_note(group, &rules, what, cx).to_string()
             };
             rows.push(
                 crate::ui::row(
@@ -657,7 +685,8 @@ impl AccessView {
                 .collect();
             let recent: Vec<_> =
                 s.control.recent.iter().map(|e| (s.peer_name(&e.peer), e.secs, e.ended.elapsed().as_secs())).collect();
-            let watching = s.control.watching.as_ref().map(|w| (s.peer_name(&w.peer), w.started.elapsed().as_secs()));
+            let watching =
+                s.control.watching.as_ref().map(|w| (s.peer_name(&w.peer), w.started.elapsed().as_secs(), w.controls));
             (asks, open, hosted, refusals, recent, watching)
         };
         let mut out = div().flex().flex_col().gap_5().w_full();
@@ -740,7 +769,7 @@ impl AccessView {
                 .into_any_element(),
             );
         }
-        if let Some((who, secs)) = watching {
+        if let Some((who, secs, controls)) = watching {
             let end = Button::new("activity-stop-watching")
                 .label("Stop")
                 .compact()
@@ -749,7 +778,7 @@ impl AccessView {
             rows.push(
                 crate::ui::row(
                     None,
-                    Label::new(format!("{who} is watching this screen")),
+                    Label::new(format!("{who} is {} this screen", if controls { "controlling" } else { "watching" })),
                     Some(muted_line(format!("For {}", span(secs)), muted)),
                     end,
                 )
@@ -885,13 +914,13 @@ impl AccessView {
             ));
         }
         let mut rows = Vec::new();
-        for group in GROUPS {
+        for group in groups(self.session.read(cx).settings.share_screen) {
             let (title, what, icon) = group_title(group);
             rows.push(
                 crate::ui::row(
                     Some(Icon::new(icon).with_size(px(16.)).text_color(muted).into_any_element()),
                     Label::new(title),
-                    Some(muted_line(self.group_note(group, rule_of(&defaults, group), what, cx), muted)),
+                    Some(muted_line(self.group_note(group, &defaults, what, cx), muted)),
                     self.rule_control(None, String::new(), group, rule_of(&defaults, group), cx),
                 )
                 .into_any_element(),

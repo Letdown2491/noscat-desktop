@@ -6,7 +6,11 @@
 //! and its answer is kept as the portal's restore token, so a device that
 //! may watch without asking can do so with nobody at the computer. A token
 //! works once: each session brings the next.
+//!
+//! Control, for a viewer allowed it: `input.rs`.
 
+pub mod input;
+mod uinput;
 mod video;
 
 use std::os::fd::{IntoRawFd as _, OwnedFd};
@@ -40,11 +44,17 @@ pub fn available() -> bool {
     unsafe { ffi::noscat_capture_available() != 0 }
 }
 
+/// Whether another device could control it, too.
+pub fn takes_input() -> bool {
+    input::available()
+}
+
 /// A screen the portal opened.
 struct Cast {
     session: Session<Screencast>,
     fd: OwnedFd,
     node: u32,
+    place: input::Place,
     /// Opens the same screen next time, without asking.
     token: Option<String>,
 }
@@ -62,9 +72,11 @@ async fn open(token: Option<&str>) -> Result<Cast, ashpd::Error> {
         .set_persist_mode(PersistMode::ExplicitlyRevoked);
     portal.select_sources(&session, sources).await?;
     let streams = portal.start(&session, None, Default::default()).await?.response()?;
-    let node = streams.streams().first().ok_or(ashpd::Error::NoResponse)?.pipe_wire_node_id();
+    let stream = streams.streams().first().ok_or(ashpd::Error::NoResponse)?;
+    let node = stream.pipe_wire_node_id();
+    let place = input::Place { position: stream.position(), size: stream.size() };
     let fd = portal.open_pipe_wire_remote(&session, Default::default()).await?;
-    Ok(Cast { session, fd, node, token: streams.restore_token().map(String::from) })
+    Ok(Cast { session, fd, node, place, token: streams.restore_token().map(String::from) })
 }
 
 /// What talks to the portal, for as long as the app runs: a cast ends when
@@ -232,7 +244,7 @@ impl Host {
 
 impl ScreenHost for Host {
     fn takes_input(&self) -> bool {
-        false
+        takes_input()
     }
 
     fn view(&self, request: ScreenRequest) {
@@ -286,7 +298,7 @@ fn share(
         });
         let mut raw = Raw::default();
         let out = if capture.latest.take(&mut raw, FIRST_PICTURE) {
-            send(request.start(Codec::Vp8), limits, &capture.latest, raw)
+            send(request.start(Codec::Vp8), limits, &capture.latest, raw, cast.place)
         } else {
             Err("no picture came from the desktop".to_string())
         };
@@ -298,8 +310,20 @@ fn share(
 }
 
 /// Encode and send until either side ends it.
-fn send(mut stream: ScreenStream, mut limits: Limits, latest: &Latest, mut raw: Raw) -> Result<(), String> {
-    let events = stream.events().ok_or("no events")?;
+fn send(
+    mut stream: ScreenStream,
+    mut limits: Limits,
+    latest: &Latest,
+    mut raw: Raw,
+    place: input::Place,
+) -> Result<(), String> {
+    let all = stream.events().ok_or("no events")?;
+    let (others, events) = std::sync::mpsc::channel();
+    // Ends with the session, whose last event is its end.
+    std::thread::Builder::new()
+        .name("noscat-input".into())
+        .spawn(move || input::run(&all, &others, place))
+        .map_err(|e| e.to_string())?;
     let began = Instant::now();
     let (mut full, mut small) = (Yuv::default(), Yuv::default());
     let mut encoder: Option<(Encoder, Rate)> = None;

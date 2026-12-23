@@ -5780,6 +5780,7 @@ dependencies = [
  "image",
  "jiff",
  "ksni",
+ "libc",
  "noscat-client",
  "noscat-core",
  "nostr 0.45.8",
@@ -5788,12 +5789,18 @@ dependencies = [
  "qrcode",
  "rfd",
  "rust-embed",
+ "rustix",
  "secret-service",
  "serde",
  "serde_json",
  "tokio",
  "tracing-subscriber",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-misc",
+ "wayland-protocols-wlr",
  "wl-clipboard-rs",
+ "xkbcommon",
  "yuv",
 ]
 
@@ -10195,6 +10202,19 @@ dependencies = [
  "bitflags 2.13.2",
  "wayland-backend",
  "wayland-client",
+ "wayland-scanner",
+]
+
+[[package]]
+name = "wayland-protocols-misc"
+version = "0.3.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e9567599ef23e09b8dad6e429e5738d4509dfc46b3b21f32841a304d16b29c8"
+dependencies = [
+ "bitflags 2.13.2",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
  "wayland-scanner",
 ]
 

@@ -6,6 +6,10 @@ pub fn available() -> bool {
     false
 }
 
+pub fn takes_input() -> bool {
+    false
+}
+
 pub fn choose() -> Result<Option<String>, String> {
     Err("Sharing the screen works only on Linux so far.".into())
 }
