@@ -56,7 +56,7 @@ fn group_title(group: AccessGroup) -> (&'static str, &'static str, IconName) {
     match group {
         AccessGroup::Send => ("Send things", "Files, chat and clipboard", IconName::Send),
         AccessGroup::Control => ("Open a terminal", "A shell on this computer, as you", IconName::SquareTerminal),
-        AccessGroup::Screen => ("See this screen", "While sharing it is on in Settings", IconName::Monitor),
+        AccessGroup::Screen => ("See this screen", "What is on it, while you share it", IconName::Monitor),
         AccessGroup::ScreenControl => {
             ("Control this screen", "Mouse and keyboard, on the screen it sees", IconName::MousePointer)
         }
@@ -151,6 +151,58 @@ impl AccessView {
                     }))
             }),
         )
+    }
+
+    /// Whether the rules for the screen decide nothing yet: sharing it is a
+    /// switch of its own.
+    fn screen_off(&self, group: AccessGroup, cx: &Context<Self>) -> bool {
+        group == AccessGroup::Screen && !self.session.read(cx).settings.share_screen
+    }
+
+    /// What a group covers, or why its rule has no effect.
+    fn group_note(
+        &self,
+        group: AccessGroup,
+        current: AccessRule,
+        what: &'static str,
+        cx: &Context<Self>,
+    ) -> &'static str {
+        if !self.screen_off(group, cx) {
+            what
+        } else if !crate::screen::available() {
+            "This computer can't share its screen"
+        } else if self.session.read(cx).control.choosing_screen {
+            "Choose the screen in your desktop's own window"
+        } else if current == AccessRule::Allow {
+            "Sharing is off. Once it is on, this device sees it without asking"
+        } else {
+            "Sharing is off, so no device can see it yet"
+        }
+    }
+
+    /// A row's one control: the rule, or for the screen, while sharing is
+    /// off and no rule matters, the way to turn it on.
+    fn rule_control(
+        &self,
+        who: Option<String>,
+        name: String,
+        group: AccessGroup,
+        current: AccessRule,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        if !self.screen_off(group, cx) {
+            return self.rule_picker(who, name, group, current, cx);
+        }
+        let key = who.unwrap_or_else(|| "everyone".into());
+        div().children(crate::screen::available().then(|| {
+            Button::new(SharedString::from(format!("share-screen-{key}")))
+                .label("Turn on sharing")
+                .compact()
+                .disabled(self.session.read(cx).control.choosing_screen)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.session.update(cx, |s, cx| s.set_share_screen(true, cx));
+                }))
+        }))
     }
 
     /// Change a rule, confirming first where the plan says to: a terminal
@@ -403,14 +455,14 @@ impl AccessView {
             let what = if group == AccessGroup::Services && rule_of(&rules, group) == AccessRule::Deny {
                 format!("{} can use none of this computer's services", d.name)
             } else {
-                what.to_string()
+                self.group_note(group, rule_of(&rules, group), what, cx).to_string()
             };
             rows.push(
                 crate::ui::row(
                     Some(Icon::new(icon).with_size(px(16.)).text_color(muted).into_any_element()),
                     Label::new(title),
                     Some(muted_line(what, muted)),
-                    self.rule_picker(Some(d.npub.clone()), d.name.clone(), group, rule_of(&rules, group), cx),
+                    self.rule_control(Some(d.npub.clone()), d.name.clone(), group, rule_of(&rules, group), cx),
                 )
                 .into_any_element(),
             );
@@ -839,8 +891,8 @@ impl AccessView {
                 crate::ui::row(
                     Some(Icon::new(icon).with_size(px(16.)).text_color(muted).into_any_element()),
                     Label::new(title),
-                    Some(muted_line(what, muted)),
-                    self.rule_picker(None, String::new(), group, rule_of(&defaults, group), cx),
+                    Some(muted_line(self.group_note(group, rule_of(&defaults, group), what, cx), muted)),
+                    self.rule_control(None, String::new(), group, rule_of(&defaults, group), cx),
                 )
                 .into_any_element(),
             );
