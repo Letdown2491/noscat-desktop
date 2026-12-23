@@ -5700,6 +5700,8 @@ dependencies = [
 [[package]]
 name = "noscat-client"
 version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c4462ebfc5a231df2a3c84a9e96a8274b0e83721daa2ce72ec9539cc3fe74c9"
 dependencies = [
  "listeners",
  "noscat-core",
@@ -5718,6 +5720,8 @@ dependencies = [
 [[package]]
 name = "noscat-core"
 version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "192585548a560221f59743ea035cd44949282f7cbc298249b3220cf863f9bad5"
 dependencies = [
  "anyhow",
  "async-wsocket 0.17.0",
@@ -5788,6 +5792,8 @@ dependencies = [
 [[package]]
 name = "noscat-fips-core"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe0a9bf5974ad1770f31d1c0754a50f1c6374c58580184451243aa627801cd11"
 dependencies = [
  "async-wsocket 0.13.2",
  "base64 0.22.1",
@@ -5832,6 +5838,8 @@ dependencies = [
 [[package]]
 name = "noscat-relay"
 version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41cfb1f76764385dc437787c59afb2cee322650df764a5b96df98fa2f29c2e87"
 dependencies = [
  "anyhow",
  "axum",
@@ -9112,7 +9120,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

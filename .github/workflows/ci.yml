@@ -28,13 +28,6 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # DEVELOPMENT: Cargo.toml patches noscat and noscat-relay to the
-      # checkouts beside this one. This step goes with that patch.
-      - name: noscat and noscat-relay beside this checkout
-        shell: bash
-        run: |
-          git clone --depth 1 https://github.com/Letdown2491/noscat.git ../noscat
-          git clone --depth 1 https://github.com/Letdown2491/noscat-relay.git ../noscat-relay
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch: the toolchain is named below
         with:
           toolchain: stable
@@ -74,13 +67,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # DEVELOPMENT: Cargo.toml patches noscat and noscat-relay to the
-      # checkouts beside this one. This step goes with that patch.
-      - name: noscat and noscat-relay beside this checkout
-        shell: bash
-        run: |
-          git clone --depth 1 https://github.com/Letdown2491/noscat.git ../noscat
-          git clone --depth 1 https://github.com/Letdown2491/noscat-relay.git ../noscat-relay
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable branch: the toolchain is named below
         with:
           toolchain: stable
