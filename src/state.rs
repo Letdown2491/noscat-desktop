@@ -807,6 +807,17 @@ impl Session {
         self.schedule_start(cx);
     }
 
+    /// This computer just started a mesh called `name`: bring it up on the
+    /// Devices page, which offers to invite the next device.
+    pub fn mesh_created(&mut self, name: String, cx: &mut Context<Self>) {
+        // Should the start fail, the screen offers Connect, not a second mesh.
+        self.in_mesh = true;
+        self.settings.mesh_name = Some(name);
+        let _ = self.settings.store();
+        self.set_tab(Tab::Devices, cx);
+        self.start_node(cx);
+    }
+
     /// Kick off a start on the background executor: `Client::start` and the
     /// up/expose calls block for seconds on relay fetches, and the main
     /// thread never blocks (AGENTS.md). The result lands as a state update.

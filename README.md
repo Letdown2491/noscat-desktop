@@ -60,10 +60,13 @@ sed "s|^Exec=.*|Exec=$HOME/.local/bin/noscat-desktop|" noscat-desktop.desktop \
 
 Noscat is now in your app launcher. For the Xorg build, the archive and the program in it are named `noscat-desktop-x11`; use that name in the `tar` line and as the first file in the first `install` line. To build it yourself, see [Building](#building).
 
+## Creating a mesh
+
+On your first device, press **Create a mesh**, give it a name and press **Create**. That is all: there is no account and no server. The Devices page then offers **Invite a device**, which shows the pairing code your phone scans and other computers paste.
+
 ## Joining a mesh
 
-The app cannot create a mesh yet; a device running the Noscat CLI does
-that (`noscat mesh create <name>`).
+Press **Join a mesh**, then:
 
 1. On a device in the mesh, show its pairing code: **Invite a device** in the apps, or `noscat mesh qr` on a CLI device.
 2. Paste the whole code into the app's join screen and press **Request to join** (or Enter). The app asks that device to let it in, shows a short code such as `QQG6-HG29`, and waits up to two minutes, with a countdown; if time runs out, **Keep waiting** asks again.
@@ -287,7 +290,7 @@ data in `~/.local/share/noscat-desktop` and received files in
   the event pump into GPUI, the roster cache, chat history, unread counts,
   and transfer state. This is the desktop counterpart of the Android app's
   `ClientHolder`.
-- `src/mesh.rs`: mesh helpers (prepare, join, members, leave, wipe), the Rust-to-Rust
+- `src/mesh.rs`: mesh helpers (create, prepare, join, members, leave, wipe), the Rust-to-Rust
   counterpart of the upstream `noscat-ffi` crate's `mesh_*` functions.
 - `src/views/`: one module per tab: Devices, Chat, Files, Services (this
   computer's services, the mesh's, port forwards), Settings, and the mesh join flow; plus

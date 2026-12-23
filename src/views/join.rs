@@ -1,9 +1,13 @@
-//! Join flow: the desktop counterpart of the Android app's QR join. The
+//! What a computer in no mesh shows: a choice between starting a new mesh
+//! (name it, and this computer is its first device) and joining one, then
+//! only the steps of the one picked.
+//!
+//! Joining is the desktop counterpart of the Android app's QR join. The
 //! desktop has no camera, so the flow is paste: paste a mesh member's
 //! pairing code, which sends that member a join request, then wait while
 //! the member approves it.
 //!
-//! The screen walks the steps in the order they happen: paste the code,
+//! The join screen walks the steps in the order they happen: paste the code,
 //! then a waiting card (countdown, what to do on the other device, and this
 //! device's ID to compare), then the node starts by itself. Joining from a
 //! CLI member (`noscat mesh invite`) needs this device's ID, which sits in
@@ -32,6 +36,17 @@ use crate::state::Session;
 
 /// How long a join request waits for the member's approval.
 const JOIN_TIMEOUT_SECS: u64 = 120;
+
+/// The name a new mesh starts with; people can type their own.
+const DEFAULT_MESH_NAME: &str = "Home";
+
+/// Which part shows on a computer in no mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Screen {
+    Choose,
+    Create,
+    Join,
+}
 
 /// How far through the join flow we are; drives which card shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +130,10 @@ fn join_target(raw: &str) -> Option<String> {
 
 pub struct JoinView {
     session: Entity<Session>,
+    screen: Screen,
+    name_input: Entity<InputState>,
+    /// The new mesh is being created.
+    creating: bool,
     code_input: Entity<InputState>,
     phase: Phase,
     /// The code both screens show for this request, once worked out.
@@ -141,7 +160,68 @@ impl JoinView {
             _ => {}
         })
         .detach();
-        Self { session, code_input, phase: Phase::Idle, code: None, error: None, show_cli: false, copied: false }
+        let name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Mesh name").default_value(DEFAULT_MESH_NAME));
+        cx.subscribe_in(&name_input, window, |this, _, ev: &InputEvent, _, cx| match ev {
+            InputEvent::Change => {
+                this.error = None;
+                cx.notify();
+            }
+            InputEvent::PressEnter { .. } => this.create_mesh(cx),
+            _ => {}
+        })
+        .detach();
+        Self {
+            session,
+            screen: Screen::Choose,
+            name_input,
+            creating: false,
+            code_input,
+            phase: Phase::Idle,
+            code: None,
+            error: None,
+            show_cli: false,
+            copied: false,
+        }
+    }
+
+    fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
+        self.screen = screen;
+        self.error = None;
+        // A request that ran out belongs to the visit that sent it.
+        self.phase = Phase::Idle;
+        self.code = None;
+        cx.notify();
+    }
+
+    /// Start a new mesh in the background; then the node starts and the
+    /// root view flips to the tabs, where Devices offers Invite a device.
+    fn create_mesh(&mut self, cx: &mut Context<Self>) {
+        let name = self.name_input.read(cx).value().trim().to_string();
+        if self.creating || name.is_empty() {
+            return;
+        }
+        self.error = None;
+        self.creating = true;
+        cx.notify();
+        let session = self.session.clone();
+        let dir = paths::mesh_dir();
+        cx.spawn(async move |this, cx| {
+            let mesh = name.clone();
+            let outcome = cx.background_executor().spawn(async move { mesh_helpers::create(&dir, &mesh) }).await;
+            let _ = this.update(cx, |t, cx| {
+                t.creating = false;
+                match outcome {
+                    Ok(()) => {
+                        t.show(Screen::Choose, cx);
+                        session.update(cx, |s, cx| s.mesh_created(name, cx));
+                    }
+                    Err(e) => t.error = Some(format!("Could not create the mesh: {e}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Send the join request to the pasted member and wait for its
@@ -215,7 +295,7 @@ impl JoinView {
             let _ = this.update(cx, |t, cx| {
                 match outcome {
                     Ok(_) => {
-                        t.phase = Phase::Idle;
+                        t.show(Screen::Choose, cx);
                         session.update(cx, |s, cx| s.start_node(cx));
                     }
                     Err(e) if e.to_string().contains("no invitation arrived in time") => {
@@ -261,6 +341,92 @@ fn step_title(n: usize, text: &str, cx: &Context<JoinView>) -> Div {
 }
 
 impl JoinView {
+    /// One of the two ways in: what it is for, and its button.
+    fn render_option(
+        &self,
+        icon: IconName,
+        title: &'static str,
+        text: &'static str,
+        button: Button,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let muted = cx.theme().muted_foreground;
+        card(cx)
+            .flex_1()
+            .min_w_0()
+            .child(Icon::new(icon).with_size(px(24.)).text_color(cx.theme().primary))
+            .child(Label::new(title).text_size(px(15.)).font_weight(gpui_kit::gpui::FontWeight::SEMIBOLD))
+            .child(div().flex_1().child(Label::new(text).text_sm().text_color(muted)))
+            .child(div().flex().child(button))
+    }
+
+    fn render_choose(&self, cx: &mut Context<Self>) -> Div {
+        let create = Button::new("choose-create")
+            .label("Create a mesh")
+            .primary()
+            .on_click(cx.listener(|this, _, _, cx| this.show(Screen::Create, cx)));
+        let join = Button::new("choose-join")
+            .label("Join a mesh")
+            .primary()
+            .on_click(cx.listener(|this, _, _, cx| this.show(Screen::Join, cx)));
+        let first = self.render_option(
+            IconName::Plus,
+            "This is my first device",
+            "Start a new mesh here, then add your phone and other computers to it.",
+            create,
+            cx,
+        );
+        let another = self.render_option(
+            IconName::QrCode,
+            "I already have a mesh",
+            "Add this computer to it with a pairing code from one of your devices.",
+            join,
+            cx,
+        );
+        div().flex().flex_row().gap_4().w_full().child(first).child(another)
+    }
+
+    fn render_create(&self, cx: &mut Context<Self>) -> Div {
+        let muted = cx.theme().muted_foreground;
+        let empty = self.name_input.read(cx).value().trim().is_empty();
+        card(cx)
+            .child(Label::new("Name your mesh").text_size(px(15.)))
+            .child(Label::new("Every device you add shows this name.").text_sm().text_color(muted))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(Input::new(&self.name_input).disabled(self.creating)))
+                    .child(
+                        Button::new("create")
+                            .label(if self.creating { "Creating..." } else { "Create" })
+                            .primary()
+                            .disabled(empty || self.creating)
+                            .on_click(cx.listener(|this, _, _, cx| this.create_mesh(cx))),
+                    ),
+            )
+            .children(self.error.clone().map(|e| {
+                let e = self.session.read(cx).scrub_npubs(&e);
+                Label::new(e).text_sm().text_color(crate::palette::danger())
+            }))
+    }
+
+    /// Back to the choice, not while something is under way.
+    fn render_back(&self, cx: &mut Context<Self>) -> Div {
+        let busy = self.creating || matches!(self.phase, Phase::Waiting { .. });
+        div().w_full().flex().child(
+            Button::new("back")
+                .icon(IconName::ArrowLeft)
+                .label("Back")
+                .ghost()
+                .compact()
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, _, cx| this.show(Screen::Choose, cx))),
+        )
+    }
+
     /// Step 1: paste the code (the form), or what was sent while waiting.
     fn render_paste(&self, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme().clone();
@@ -524,27 +690,31 @@ impl Render for JoinView {
         let column = if has_mesh {
             column.child(self.render_reconnect(starting, mesh_name, cx))
         } else {
-            let paste = self.render_paste(cx);
-            let approve = self.render_approve(&short, cx);
-            let cli = self.render_cli(&id, cx);
-            column
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_1()
-                        .pb_2()
-                        .child(crate::ui::page_title("Join a mesh"))
-                        .child(
-                            Label::new("A device already in the mesh lets this one in.")
-                                .text_sm()
-                                .text_color(theme.muted_foreground),
-                        ),
-                )
-                .child(paste)
-                .child(approve)
-                .child(cli)
+            let head = |title: &'static str, text: &'static str| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .pb_2()
+                    .child(crate::ui::page_title(title))
+                    .child(Label::new(text).text_sm().text_color(theme.muted_foreground))
+            };
+            match self.screen {
+                Screen::Choose => column
+                    .child(head("Welcome to Noscat", "Your devices, joined in one private mesh."))
+                    .child(self.render_choose(cx)),
+                Screen::Create => column
+                    .child(self.render_back(cx))
+                    .child(head("Create a mesh", "This computer becomes its first device."))
+                    .child(self.render_create(cx)),
+                Screen::Join => column
+                    .child(self.render_back(cx))
+                    .child(head("Join a mesh", "A device already in the mesh lets this one in."))
+                    .child(self.render_paste(cx))
+                    .child(self.render_approve(&short, cx))
+                    .child(self.render_cli(&id, cx)),
+            }
         };
 
         div().id("join-flow").size_full().overflow_y_scroll().child(column)

@@ -81,6 +81,25 @@ pub fn members_of(c: &Client) -> Vec<MeshMember> {
         .collect()
 }
 
+/// Start a new mesh called `name` with this device as its only member. The
+/// mesh's devices are its relays, so this needs no network.
+pub fn create(dir: &Path, name: &str) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let create = |c: &Client| c.create_mesh(name).map_err(|e| anyhow!(e.to_string()));
+    if let Some(c) = Client::running(dir) {
+        return create(&c);
+    }
+    // No outside relays: noscat 0.11.0 would add the public ones for a
+    // moment, between creating the mesh and noting that it has its own.
+    let c = Client::start(ClientConfig {
+        identity: IdentitySource::File(identity_file(dir)),
+        relays: Some(Vec::new()),
+        mesh_dir: Some(dir.to_path_buf()),
+        ..ClientConfig::default()
+    })?;
+    create(&c)
+}
+
 /// Prepare to join: this device's npub, the one the inviting device adds.
 /// The join request itself goes out in [`join`]. `owner_npub` is unused.
 pub fn prepare(dir: &Path, owner_npub: Option<&str>) -> Result<String> {
@@ -151,4 +170,24 @@ pub fn device_npub(dir: &Path) -> Result<String> {
         return Ok(c.npub().to_string());
     }
     Ok(noscat_client::identity_npub(&IdentitySource::File(identity_file(dir)))?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_created_mesh_is_there_at_the_next_start() {
+        let dir = std::env::temp_dir().join(format!("noscat-create-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        create(&dir, "Home").expect("create");
+        let (in_mesh, name, members) =
+            with_device(&dir, |c| Ok((c.in_mesh(), c.mesh_name(), members_of(c)))).expect("start again");
+        assert!(in_mesh);
+        assert_eq!(name.as_deref(), Some("Home"));
+        assert_eq!(members.len(), 1, "only this device");
+        assert_eq!(members[0].npub, device_npub(&dir).expect("npub"));
+        assert!(create(&dir, "Other").is_err(), "never replaces the mesh it is in");
+        wipe(&dir).expect("wipe");
+    }
 }

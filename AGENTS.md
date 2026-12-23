@@ -137,7 +137,7 @@ closes.
   the saver never put an older batch over a newer one, and Forget's
   deletes come after any write under way. `cfg(freedesktop)` (build.rs)
   is Linux and the BSDs: the tray and the keyring.
-- `src/mesh.rs`: `prepare`/`join`/`device_npub`/`members_of`, blocking
+- `src/mesh.rs`: `create`/`prepare`/`join`/`device_npub`/`members_of`, blocking
   helpers over `noscat_client::Client`: they use the app's running client for
   the mesh directory, or run the device for the call (one device per
   directory; `Client::start` locks it). Call from the background executor
@@ -145,7 +145,7 @@ closes.
 - `src/state/relays.rs`: how the mesh's devices find each other (0.11.0): `RelayState`, the texts for the Relays row (before the switch), Fallback relay and STUN rows (after it, only while some are left) and for a reachable computer's state ("not confirmed yet" until `Member.reached`), the setup steps with this computer's addresses, and turning the old relays off. Read again on every `Roster`. The switch to built-in relays happens by itself and shows no message (a decision, not an omission).
 - `src/paths.rs`: XDG data locations (device dir `device/` with the
   identity, `members.json`, settings, inbox) and load/store helpers.
-- `src/views/`: `join` (step 1 paste the inviting device's pairing code or
+- `src/views/`: `join` (a computer in no mesh picks Create a mesh or Join a mesh and sees only that one's steps, with Back; joining: step 1 paste the inviting device's pairing code or
   npub, step 2 wait for approval with a countdown and the pairing code (`pairing_code`) to
   compare with the other screen; this device's QR sits under "Inviting from the noscat CLI
   instead?"; a device with a mesh sees Offline with Connect),
@@ -246,9 +246,9 @@ closes.
   frees the directory. A pairing code with `?relay=` (a private mesh) joins
   through those relays alone: `mesh::join` starts the device with them as
   `ClientConfig::join_relays`, so nothing of it (not even its key package)
-  reaches the public relays. Creating a mesh needs UI that does not exist
-  yet; a CLI device creates it. Inviting is approving a join request (see
+  reaches the public relays. Inviting is approving a join request (see
   below).
+- Creating a mesh (0.11.1): `mesh::create` starts the device for the call with no outside relays and `Session::mesh_created` brings the node up on the Devices page. The mesh is there even if that start fails, so `in_mesh` is set first and the screen then offers Connect, never a second mesh.
 - File transfers complete asynchronously: `send_file` returns the
   transfer id at once; `TransferStarted`, `TransferProgress` (both
   directions) and the outcome arrive as events carrying that id, and
