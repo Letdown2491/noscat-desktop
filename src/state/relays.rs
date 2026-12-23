@@ -179,6 +179,8 @@ mod tests {
             reached,
             connected: false,
             control: false,
+            screen: false,
+            screen_control: false,
             state: Default::default(),
         }
     }

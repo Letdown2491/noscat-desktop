@@ -4,7 +4,7 @@
 //!
 //! On Linux, also the C half of sharing the screen (`native/`): the capture
 //! over PipeWire, whose library is loaded only when a capture starts, and
-//! libvpx, built from source with nothing but the VP8 encoder, since every
+//! libvpx, built from source with nothing but VP8, since every
 //! distribution has another version of it.
 
 fn main() {
@@ -29,7 +29,7 @@ mod screen {
         println!("cargo::rerun-if-changed=native");
         let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
         let source = hwcodec_libvpx_src::source_dir();
-        let vpx = libvpx(&source, &out.join("libvpx"));
+        let vpx = libvpx(&source, &out.join("libvpx-vp8"));
 
         let pipewire = pkg_config::Config::new()
             .cargo_metadata(false) // loaded at run time, never linked
@@ -41,7 +41,12 @@ mod screen {
             .flag_if_supported("-Wno-missing-field-initializers")
             .flag_if_supported("-Wno-unused-parameter")
             .compile("noscat_capture");
-        cc::Build::new().file("native/encode.c").include(&source).include(&vpx).compile("noscat_encode");
+        cc::Build::new()
+            .file("native/encode.c")
+            .file("native/decode.c")
+            .include(&source)
+            .include(&vpx)
+            .compile("noscat_vp8");
         println!("cargo::rustc-link-search=native={}", vpx.display());
         println!("cargo::rustc-link-lib=static=vpx");
         println!("cargo::rustc-link-lib=pthread");
@@ -64,7 +69,7 @@ mod screen {
             "--enable-realtime-only",
             "--enable-runtime-cpu-detect",
             "--enable-vp8-encoder",
-            "--disable-vp8-decoder",
+            "--enable-vp8-decoder",
             "--disable-vp9",
             "--disable-examples",
             "--disable-tools",

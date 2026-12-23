@@ -1,6 +1,20 @@
-//! Sharing the screen is Linux only so far.
+//! Sharing the screen, and seeing another device's, is Linux only so far.
 
 use noscat_client::screen::{ScreenHost, ScreenRequest};
+
+pub const CAN_VIEW: bool = false;
+
+pub struct Decoder;
+
+impl Decoder {
+    pub fn new() -> Option<Self> {
+        None
+    }
+
+    pub fn decode(&mut self, _data: &[u8]) -> Result<Option<image::RgbaImage>, ()> {
+        Err(())
+    }
+}
 
 pub fn available() -> bool {
     false

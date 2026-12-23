@@ -7,13 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui_kit::gpui::{Context, WeakEntity};
-use noscat_client::screen::ScreenHost;
+use gpui_kit::gpui::{AnyWindowHandle, Context, WeakEntity};
+use noscat_client::screen::{Limits, ScreenHost};
 use noscat_client::{
     AccessAnswer, AccessGroup, AccessOutcome, AccessRefusal, AccessRule, AccessRules, Event, OpenStream, ServiceAccess,
 };
 
 use super::Session;
+use crate::views::screen::{ScreenWindow, Shown};
 use crate::views::terminal::TerminalView;
 
 /// How many ended sessions Activity lists.
@@ -65,6 +66,7 @@ struct Viewer {
 #[derive(Default)]
 pub struct ControlState {
     viewers: Vec<Viewer>,
+    screens: Vec<Shown>,
     /// Output and exits that beat the start result to the main thread.
     early_output: BTreeMap<u64, Vec<Vec<u8>>>,
     early_exit: BTreeMap<u64, String>,
@@ -281,6 +283,10 @@ impl Session {
             let _ =
                 v.view.update(cx, |v, cx| v.ended("The connection was lost: this computer went offline.".into(), cx));
         }
+        for w in std::mem::take(&mut self.control.screens) {
+            let _ =
+                w.view.update(cx, |v, cx| v.ended("The connection was lost: this computer went offline.".into(), cx));
+        }
         self.control.early_output.clear();
         self.control.early_exit.clear();
         self.control.hosted.clear();
@@ -488,6 +494,56 @@ impl Session {
         );
     }
 
+    /// The window that shows this member's screen, if one is open.
+    pub fn screen_window(&self, peer: &str) -> Option<AnyWindowHandle> {
+        self.control.screens.iter().find(|w| w.peer == peer && w.view.upgrade().is_some()).map(|w| w.window)
+    }
+
+    /// Start the session for a window on a member's screen, once it knows
+    /// its size.
+    pub fn start_screen(
+        &mut self,
+        view: WeakEntity<ScreenWindow>,
+        window: AnyWindowHandle,
+        peer: String,
+        limits: Limits,
+        cx: &mut Context<Self>,
+    ) {
+        let name = self.peer_name(&peer);
+        let Some(client) = self.client.clone() else {
+            let _ = view.update(cx, |v, cx| v.ended("This computer isn't connected.".into(), cx));
+            return;
+        };
+        self.control.screens.retain(|w| w.view.upgrade().is_some());
+        self.control.screens.push(Shown { view: view.clone(), window, peer: peer.clone() });
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let started = cx.background_executor().spawn(async move { client.open_screen(&peer, limits) }).await;
+            let _ = this.update(cx, |s, cx| match started {
+                // Opened on a client that went offline meanwhile: the
+                // window already says so; dropping it ends the session.
+                Ok(_) if s.generation != generation => {}
+                Ok(screen) => {
+                    let _ = view.update(cx, |v, cx| v.started(screen, cx));
+                }
+                Err(e) => {
+                    let e = e.to_string();
+                    let text = if e.contains("not permitted") {
+                        format!("{name} did not let this computer see its screen.")
+                    } else if e.contains("does not offer") {
+                        format!("{name} can't share its screen right now.")
+                    } else if e.contains("another device") {
+                        format!("Another device is viewing {name}'s screen.")
+                    } else {
+                        s.scrub_npubs(&format!("Couldn't open {name}'s screen: {}", Session::human_reason(&e)))
+                    };
+                    let _ = view.update(cx, |v, cx| v.ended(text, cx));
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Start the session for a terminal window, once it knows its size.
     pub fn start_terminal(
         &mut self,
@@ -577,6 +633,16 @@ impl Session {
                 self.refresh_activity(cx);
             }
             Event::AccessRefused { .. } => self.refresh_activity(cx),
+            Event::ScreenWaiting { peer, input } => {
+                for w in self.control.screens.iter().filter(|w| w.peer == peer) {
+                    let _ = w.view.update(cx, |v, cx| v.waiting(input, cx));
+                }
+            }
+            Event::ScreenInputEnded { peer } => {
+                for w in self.control.screens.iter().filter(|w| w.peer == peer) {
+                    let _ = w.view.update(cx, |v, cx| v.control_ended(cx));
+                }
+            }
             Event::TerminalWaiting { peer } => {
                 for v in self.control.viewers.iter().filter(|v| v.peer == peer && v.session.is_none()) {
                     let _ = v.view.update(cx, |v, cx| v.waiting(cx));

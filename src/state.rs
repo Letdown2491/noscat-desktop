@@ -86,6 +86,11 @@ pub struct DeviceEntry {
     /// It offers this computer a terminal, per its latest advert.
     #[serde(default)]
     pub control: bool,
+    /// It shows this computer its screen, and takes control too, likewise.
+    #[serde(default)]
+    pub screen: bool,
+    #[serde(default)]
+    pub screen_control: bool,
     /// Still joining or never joined (from the mesh, not presence).
     #[serde(default, with = "member_state")]
     pub state: crate::mesh::MemberState,
@@ -1594,6 +1599,8 @@ impl Session {
                 existing.state = m.state;
                 if m.last_seen_secs.is_some() {
                     existing.control = m.control;
+                    existing.screen = m.screen;
+                    existing.screen_control = m.screen_control;
                 }
             } else {
                 self.roster.push(DeviceEntry {
@@ -1605,6 +1612,8 @@ impl Session {
                     reached: m.reached,
                     connected: m.connected,
                     control: m.control,
+                    screen: m.screen,
+                    screen_control: m.screen_control,
                     state: m.state,
                 });
             }

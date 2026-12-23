@@ -9,6 +9,7 @@
 //!
 //! Control, for a viewer allowed it: `input.rs`.
 
+mod decode;
 pub mod input;
 mod uinput;
 mod video;
@@ -23,6 +24,7 @@ use ashpd::desktop::{PersistMode, ResponseError, Session};
 use futures_util::StreamExt as _;
 use noscat_client::screen::{Codec, Limits, ScreenHost, ScreenHostEvent, ScreenRequest, ScreenStream};
 
+pub use decode::Decoder;
 use video::{Encoder, Rate, Yuv, fit};
 
 /// The user has this long at the desktop's prompt, when turning sharing on.
@@ -37,6 +39,9 @@ const SHARPEN: (u32, Duration) = (5, Duration::from_millis(150));
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// Whether this computer can show another device's screen.
+pub const CAN_VIEW: bool = true;
 
 /// Whether this computer can share its screen at all.
 pub fn available() -> bool {

@@ -250,6 +250,17 @@ impl DevicesView {
         // A terminal, on members that offer one. After a refusal the
         // button dims and says why; trying again stays possible (the
         // member may have changed its mind).
+        let screen = crate::screen::CAN_VIEW && self.session.read(cx).roster.iter().any(|d| d.npub == npub && d.screen);
+        let screen = screen.then(|| {
+            Button::new(SharedString::from(format!("screen-{npub}")))
+                .icon(IconName::Monitor)
+                .ghost()
+                .tooltip("See its screen")
+                .on_click(cx.listener({
+                    let npub = npub.to_string();
+                    move |this, _, _, cx| this.open_screen(&npub, cx)
+                }))
+        });
         let (control, refused) = {
             let s = self.session.read(cx);
             (s.roster.iter().any(|d| d.npub == npub && d.control), s.control.refused.get(npub).cloned())
@@ -303,11 +314,18 @@ impl DevicesView {
                     })),
             )
             .children(terminal)
+            .children(screen)
     }
 
     /// Block a device, after saying what that does.
     fn confirm_block(&mut self, npub: &str, window: &mut Window, cx: &mut Context<Self>) {
         confirm_block(self.session.clone(), npub, window, cx);
+    }
+
+    /// Open a window on a member's screen.
+    fn open_screen(&mut self, npub: &str, cx: &mut Context<Self>) {
+        let name = self.session.read(cx).peer_name(npub);
+        crate::views::screen::open(self.session.clone(), npub.to_string(), name, cx);
     }
 
     /// Open a terminal window on a member.
@@ -541,6 +559,7 @@ impl Render for DevicesView {
                     let me = me.clone();
                     let npub = npub.clone();
                     let control = device.control;
+                    let screen = crate::screen::CAN_VIEW && device.screen;
                     let blocked = self.session.read(cx).control.blocked.contains(&npub);
                     move |menu, _, _| {
                         let item = |label: &'static str, run: fn(&mut DevicesView, &str, &mut Window, &mut Context<DevicesView>)| {
@@ -554,6 +573,7 @@ impl Render for DevicesView {
                             .item(item("Send a file...", |this, npub, _, cx| this.pick_and_send_file(npub, cx)))
                             .item(item("Share my clipboard...", |this, npub, _, cx| this.preview_clipboard(npub, cx)))
                             .when(control, |m| m.item(item("Open a terminal", |this, npub, _, cx| this.open_terminal(npub, cx))))
+                            .when(screen, |m| m.item(item("See its screen", |this, npub, _, cx| this.open_screen(npub, cx))))
                             .separator()
                             .item(item("Access for this device", |this, npub, _, cx| {
                                 let npub = npub.to_string();

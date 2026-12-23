@@ -6,6 +6,7 @@ pub mod chat;
 pub mod devices;
 pub mod files;
 pub mod join;
+pub mod screen;
 pub mod send_status;
 pub mod services;
 pub mod settings;

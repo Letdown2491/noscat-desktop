@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Result, anyhow};
+use noscat_client::screen::ScreenOffer;
 use noscat_client::{Client, ClientConfig, IdentitySource};
 
 /// A member device of the mesh: how the device list shows it.
@@ -29,6 +30,11 @@ pub struct MeshMember {
     pub reached: bool,
     /// It offers this device a terminal (its advert says someone could get in).
     pub control: bool,
+    /// It shows this device its screen, and takes control too, likewise.
+    #[serde(default)]
+    pub screen: bool,
+    #[serde(default)]
+    pub screen_control: bool,
     /// Data can flow to it now (a direct link or a live connection).
     pub connected: bool,
     /// Joined, still joining (invited, not heard from), or never joined.
@@ -76,6 +82,8 @@ pub fn members_of(c: &Client) -> Vec<MeshMember> {
             reached: m.reached,
             connected: m.connected,
             control: m.control,
+            screen: m.screen != ScreenOffer::None,
+            screen_control: m.screen == ScreenOffer::Control,
             state: m.state,
         })
         .collect()
