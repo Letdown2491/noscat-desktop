@@ -143,7 +143,7 @@ mod ffi {
     }
 }
 
-/// A picture as the desktop gives it.
+/// A picture as the desktop gives it, in whole rows of `stride` bytes.
 #[derive(Default)]
 struct Raw {
     pixels: Vec<u8>,
@@ -197,7 +197,9 @@ unsafe extern "C" fn on_frame(
     // checks it against the memory's real size).
     let latest = unsafe { &*user.cast::<Latest>() };
     let mut raw = lock(&latest.raw);
-    raw.pixels.resize(len, 0);
+    // Whole rows: the memory may end where the last row's pixels do, and the
+    // conversion leaves out a row without its padding.
+    raw.pixels.resize(len.max(stride as usize * height as usize), 0);
     unsafe { ffi::noscat_copy(raw.pixels.as_mut_ptr(), pixels, len, uncached) };
     (raw.stride, raw.width, raw.height, raw.red_first) = (stride, width, height, red_first != 0);
     raw.at = Some(Instant::now());
@@ -454,5 +456,25 @@ mod tests {
         assert_eq!(raw.pixels, vec![2; 1000]);
         assert!(!latest.take(&mut raw, Duration::ZERO), "once");
         assert_eq!(raw.pixels.len(), 1000, "and what was taken stays");
+    }
+
+    /// Rows are padded on most screens that are not 1920 or 2560 wide, and
+    /// the last one's padding is not there. Its colour went missing: a green
+    /// line at the bottom.
+    #[test]
+    fn the_last_row_keeps_its_colour() {
+        for (w, h, stride) in [(1400u32, 900u32, 5632u32), (1366, 768, 5632), (64, 34, 256), (62, 34, 256)] {
+            let latest = Latest::default();
+            let user = std::ptr::from_ref(&latest).cast_mut().cast();
+            let pixels = vec![229u8; (stride * (h - 1) + w * 4) as usize];
+            // SAFETY: as capture.c calls it.
+            unsafe { on_frame(user, pixels.as_ptr(), pixels.len(), stride, w, h, 0, 0) };
+            let (mut raw, mut yuv) = (Raw::default(), Yuv::default());
+            assert!(latest.take(&mut raw, Duration::ZERO));
+            yuv.convert(&raw.pixels, raw.stride, raw.width, raw.height, raw.red_first).unwrap();
+            let (y, u, v) = yuv.planes();
+            assert!(y.iter().all(|p| p.abs_diff(y[0]) < 2), "{w}x{h}: brightness");
+            assert!(u.iter().chain(v).all(|c| c.abs_diff(128) < 3), "{w}x{h}: colour");
+        }
     }
 }

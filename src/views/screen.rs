@@ -29,6 +29,8 @@ use crate::state::Session;
 
 const FPS: u8 = 30;
 const BAR: f32 = 40.;
+/// The size the window asks for, before it knows the picture's shape.
+const FIRST: (f32, f32) = (1000., 640.);
 /// The window takes the picture's shape once, up to this size.
 const LARGEST: (f32, f32) = (1280., 820.);
 /// The member hears of a new window size once it has stopped changing.
@@ -46,7 +48,7 @@ pub fn open(session: Entity<Session>, peer: String, name: String, cx: &mut App) 
         return;
     }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(1000.), px(640.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(FIRST.0), px(FIRST.1)), cx)),
         window_min_size: Some(size(px(320.), px(240.))),
         titlebar: Some(TitlebarOptions { title: Some(format!("{name}: screen").into()), ..Default::default() }),
         app_id: Some(crate::APP_ID.into()),
@@ -233,7 +235,7 @@ impl ScreenWindow {
             if let Some(window) = self.session.read(cx).screen_window(&self.peer) {
                 cx.defer(move |cx| {
                     let _ = window.update(cx, |_, window, _| {
-                        if !window.is_maximized() && !window.is_fullscreen() {
+                        if ours(window.viewport_size()) {
                             window.resize(shape(size, window.scale_factor()));
                         }
                     });
@@ -476,6 +478,14 @@ fn read(view: &ScreenView, mut decoder: Decoder, news: &Mutex<News>, wake: &asyn
         }
     }
     tell(&|n| n.ended = Some(why.clone()));
+}
+
+/// Whether the window still has the size it asked for. Any other is the
+/// desktop's or the user's choice, and stays: a tiling desktop ignores the
+/// window resizing itself, which then draws past its edges.
+fn ours(now: Size<Pixels>) -> bool {
+    let same = |a: Pixels, b: f32| (f32::from(a) - b).abs() < 2.;
+    same(now.width, FIRST.0) && same(now.height, FIRST.1)
 }
 
 /// The window for a picture of `size`: its shape, no larger than it or than
@@ -846,5 +856,14 @@ mod tests {
             (f32::from(window.width) - 365.3).abs() < 0.1 && (f32::from(window.height) - 860.).abs() < 0.1,
             "{window:?}"
         );
+    }
+
+    #[test]
+    fn only_a_window_of_its_own_size_takes_the_pictures_shape() {
+        assert!(ours(size(px(1000.), px(640.))));
+        assert!(ours(size(px(999.5), px(640.4))));
+        // Tiled, maximized, or resized by the user.
+        assert!(!ours(size(px(700.), px(900.))));
+        assert!(!ours(size(px(1000.), px(900.))));
     }
 }

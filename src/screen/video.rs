@@ -23,7 +23,7 @@ impl Yuv {
         self.data.resize((width * height + 2 * (width / 2) * (height / 2)) as usize, 0);
     }
 
-    fn planes(&self) -> (&[u8], &[u8], &[u8]) {
+    pub(super) fn planes(&self) -> (&[u8], &[u8], &[u8]) {
         let (y, uv) = self.data.split_at((self.width * self.height) as usize);
         let (u, v) = uv.split_at(uv.len() / 2);
         (y, u, v)
