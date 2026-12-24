@@ -22,10 +22,10 @@ use std::time::{Duration, Instant};
 use ashpd::desktop::screencast::{CursorMode, Screencast, SelectSourcesOptions, SourceType};
 use ashpd::desktop::{PersistMode, ResponseError, Session};
 use futures_util::StreamExt as _;
-use noscat_client::screen::{Codec, Limits, ScreenHost, ScreenHostEvent, ScreenRequest, ScreenStream};
+use noscat_client::screen::{Codec, Limits, Plan, ScreenHost, ScreenHostEvent, ScreenRequest, ScreenStream};
 
 pub use decode::Decoder;
-use video::{Encoder, Rate, Yuv, fit};
+use video::{Encoder, Yuv, fit};
 
 /// The user has this long at the desktop's prompt, when turning sharing on.
 const CHOOSE: Duration = Duration::from_secs(120);
@@ -331,7 +331,7 @@ fn send(
         .map_err(|e| e.to_string())?;
     let began = Instant::now();
     let (mut full, mut small) = (Yuv::default(), Yuv::default());
-    let mut encoder: Option<(Encoder, Rate)> = None;
+    let mut encoder: Option<(Encoder, u32)> = None;
     let mut keyframe = false;
     let mut fresh = true;
     let mut sharpen = 0;
@@ -371,12 +371,11 @@ fn send(
             continue;
         }
         let ready = stream.ready();
-        if let Some((enc, rate)) = &mut encoder
-            && let Some(kbps) = rate.note(!ready && (fresh || latest.waiting()), Instant::now())
-        {
-            enc.set_rate(kbps);
-        }
         if !ready {
+            let held = fresh || latest.waiting();
+            if full.width > 0 {
+                let _ = plan(&mut stream, held, &full, limits);
+            }
             std::thread::sleep(Duration::from_millis(3));
             continue;
         }
@@ -385,27 +384,31 @@ fn send(
         if latest.take(&mut raw, if pending { Duration::ZERO } else { Duration::from_millis(20) }) {
             fresh = true;
         }
-        let again = !fresh && sharpen > 0 && last.elapsed() >= SHARPEN.1;
-        if !(fresh || keyframe || again) {
-            continue;
-        }
-
-        last = Instant::now();
         if fresh {
             full.convert(&raw.pixels, raw.stride, raw.width, raw.height, raw.red_first)
                 .ok_or("a picture could not be converted")?;
         }
-        let (w, h) = fit(full.width, full.height, limits.max_width.into(), limits.max_height.into());
+        let Plan { width: w, height: h, kbps } = plan(&mut stream, false, &full, limits);
+        let resized = encoder.as_ref().is_none_or(|(e, _)| (e.width, e.height) != (w, h));
+        let again = sharpen > 0 && last.elapsed() >= SHARPEN.1;
+        if !(fresh || keyframe || resized || again) {
+            continue;
+        }
+
+        last = Instant::now();
         let scaled = (w, h) != (full.width, full.height);
-        if scaled && fresh {
+        if scaled && (fresh || resized) {
             full.scaled_into(&mut small, w, h);
         }
-        if encoder.as_ref().is_none_or(|(e, _)| (e.width, e.height) != (w, h)) {
-            let rate = Rate::new(w, h, u32::from(limits.max_fps.min(60)), Instant::now());
-            encoder = Some((Encoder::new(w, h, rate.kbps).ok_or("the encoder did not start")?, rate));
+        if resized {
+            encoder = Some((Encoder::new(w, h, kbps).ok_or("the encoder did not start")?, kbps));
             stream.format(w as u16, h as u16);
         }
-        let Some((enc, _)) = &mut encoder else { continue };
+        let Some((enc, rate)) = &mut encoder else { continue };
+        if *rate != kbps {
+            *rate = kbps;
+            enc.set_rate(kbps);
+        }
         let at = i64::try_from(began.elapsed().as_millis()).unwrap_or(i64::MAX);
         let picture = if scaled { &small } else { &full };
         let (data, key) = enc.encode(picture, at, keyframe).ok_or("a picture could not be encoded")?;
@@ -414,9 +417,15 @@ fn send(
         if !stream.send(key, captured, data) {
             return Ok(());
         }
-        sharpen = if fresh { SHARPEN.0 } else { sharpen.saturating_sub(1) };
+        sharpen = if fresh || resized { SHARPEN.0 } else { sharpen.saturating_sub(1) };
         (fresh, keyframe) = (false, false);
     }
+}
+
+/// How to encode `full` now, inside the viewer's limits.
+fn plan(stream: &mut ScreenStream, held: bool, full: &Yuv, limits: Limits) -> Plan {
+    let (w, h) = fit(full.width, full.height, limits.max_width.into(), limits.max_height.into());
+    stream.plan(held, w, h, limits.max_fps.min(60).into())
 }
 
 fn raw_time(raw: &Raw) -> Instant {

@@ -1,7 +1,5 @@
-//! From a captured picture to a VP8 one: colour conversion, scaling down
-//! to what the viewer wants, the encoder, and the bitrate it gets.
-
-use std::time::{Duration, Instant};
+//! From a captured picture to a VP8 one: colour conversion, scaling down,
+//! and the encoder.
 
 use yuv::{
     BufferStoreMut, YuvConversionMode, YuvPlanarImageMut, YuvRange, YuvStandardMatrix, bgra_to_yuv420, rgba_to_yuv420,
@@ -214,54 +212,6 @@ impl Drop for Encoder {
     }
 }
 
-/// The bitrate: down quickly while the viewer cannot keep up, back up
-/// slowly once it can.
-pub struct Rate {
-    pub kbps: u32,
-    most: u32,
-    behind_since: Option<Instant>,
-    changed: Instant,
-}
-
-/// A viewer that is behind for this long gets less.
-const BEHIND: Duration = Duration::from_millis(250);
-/// This long without falling behind allows more.
-const STEADY: Duration = Duration::from_secs(4);
-const LEAST: u32 = 400;
-
-impl Rate {
-    pub fn new(width: u32, height: u32, fps: u32, now: Instant) -> Self {
-        let most = (u64::from(width * height) * u64::from(fps) * 12 / 100_000).clamp(1_000, 16_000) as u32;
-        Self { kbps: most, most, behind_since: None, changed: now }
-    }
-
-    /// Whether a picture is held back right now. The new rate, when it
-    /// changes.
-    pub fn note(&mut self, behind: bool, now: Instant) -> Option<u32> {
-        let next = if behind {
-            let since = *self.behind_since.get_or_insert(now);
-            if now - since.max(self.changed) < BEHIND {
-                return None;
-            }
-            (self.kbps * 7 / 10).max(LEAST)
-        } else {
-            let was = self.behind_since.take();
-            if was.is_some_and(|since| now - since >= BEHIND) {
-                self.changed = now;
-            }
-            if now - self.changed < STEADY {
-                return None;
-            }
-            (self.kbps * 5 / 4).min(self.most)
-        };
-        self.changed = now;
-        (next != self.kbps).then(|| {
-            self.kbps = next;
-            next
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -327,30 +277,5 @@ mod tests {
         assert!(enc.encode(&yuv, 400, true).unwrap().1, "asked for");
         yuv.convert(&desktop(320, 200, 0), 320 * 4, 320, 200, false).unwrap();
         assert!(enc.encode(&yuv, 500, false).is_none(), "another size");
-    }
-
-    #[test]
-    fn the_rate_follows_the_viewer() {
-        let t = Instant::now();
-        let ms = |n| t + Duration::from_millis(n);
-        let mut r = Rate::new(1920, 1200, 30, t);
-        assert_eq!(r.kbps, 8294);
-        assert_eq!(r.note(true, ms(0)), None);
-        assert_eq!(r.note(false, ms(100)), None, "a hiccup changes nothing");
-        assert_eq!(r.note(true, ms(200)), None);
-        assert_eq!(r.note(true, ms(460)), Some(5805));
-        assert_eq!(r.note(true, ms(500)), None, "one step at a time");
-        assert_eq!(r.note(true, ms(720)), Some(4063));
-        assert_eq!(r.note(false, ms(800)), None);
-        assert_eq!(r.note(false, ms(4000)), None);
-        assert_eq!(r.note(false, ms(4900)), Some(5078));
-        for i in 2..10 {
-            r.note(false, ms(4900 * i));
-        }
-        assert_eq!(r.kbps, 8294, "and no further than the most");
-        for i in 0..100 {
-            r.note(true, ms(60_000 + i * 300));
-        }
-        assert_eq!(r.kbps, LEAST);
     }
 }
