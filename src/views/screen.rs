@@ -6,7 +6,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use gpui_kit::component::ActiveTheme as _;
@@ -33,6 +33,8 @@ const BAR: f32 = 40.;
 const LARGEST: (f32, f32) = (1280., 820.);
 /// The member hears of a new window size once it has stopped changing.
 const SETTLED: Duration = Duration::from_millis(400);
+/// How often the route is looked up: it can change at any time.
+const ROUTE_EVERY: Duration = Duration::from_secs(5);
 /// The pointer's place is sent this often at most.
 const MOVE_EVERY: Duration = Duration::from_millis(8);
 
@@ -95,6 +97,8 @@ pub struct ScreenWindow {
     asks: u64,
     control: Control,
     note: Option<String>,
+    /// The device that relays the session now (npub).
+    through: Option<String>,
     focus: FocusHandle,
     hands: Hands,
     /// The pointer's newest place, not sent yet.
@@ -137,6 +141,7 @@ impl ScreenWindow {
             asks: 0,
             control: Control::Off,
             note: None,
+            through: None,
             focus,
             hands: Hands::default(),
             moved: None,
@@ -186,6 +191,7 @@ impl ScreenWindow {
         if thread.is_err() {
             return self.ended("This computer can't show video.".into(), cx);
         }
+        self.follow_route(Arc::downgrade(&view), cx);
         self.view = Some(view);
         self.phase = Phase::Open;
         cx.spawn(async move |this, cx| {
@@ -198,6 +204,27 @@ impl ScreenWindow {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Keep [`Self::through`] up to date until the session ends.
+    fn follow_route(&mut self, view: Weak<ScreenView>, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            while let Some(v) = view.upgrade() {
+                let through = cx.background_executor().spawn(async move { v.through() }).await;
+                let open = this.update(cx, |this, cx| {
+                    if this.through != through {
+                        this.through = through;
+                        cx.notify();
+                    }
+                    this.view.is_some()
+                });
+                if !open.unwrap_or(false) {
+                    break;
+                }
+                cx.background_executor().timer(ROUTE_EVERY).await;
+            }
+        })
+        .detach();
     }
 
     fn take(&mut self, news: News, cx: &mut Context<Self>) {
@@ -669,6 +696,12 @@ impl Render for ScreenWindow {
             (None, Control::Off) => String::new(),
         };
 
+        let through = self
+            .through
+            .as_ref()
+            .filter(|_| self.phase == Phase::Open)
+            .map(|p| format!("Through {}", self.session.read(cx).peer_name(p)));
+
         let card = || div().flex().flex_col().items_center().gap_3().p_6().rounded_lg().bg(theme.background);
         let overlay = match &self.phase {
             Phase::Open if self.picture.is_some() => None,
@@ -725,6 +758,7 @@ impl Render for ScreenWindow {
                     .bg(theme.background)
                     .child(Label::new(says).text_sm().text_color(theme.muted_foreground))
                     .child(div().flex_1())
+                    .children(through.map(|t| Label::new(t).text_sm().text_color(theme.muted_foreground)))
                     .children(button),
             )
             .child(
