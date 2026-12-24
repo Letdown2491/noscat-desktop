@@ -10,6 +10,8 @@ no account and no root. With it you can:
 - offer this computer's own services to your devices by name,
 - open terminals on your other computers, and host them here, with a rule
   for each device about what it may do,
+- see and control the screen of a phone or another computer, and share this
+  one's (Wayland),
 - keep it all running from the tray when the window is closed.
 
 <p align="center">
@@ -105,7 +107,7 @@ since the other device may have received it. When this computer's network
 changes (Wi-Fi to Ethernet, a hotspot, a VPN), the app notices within a few
 seconds and tells Noscat, so connections recover quickly.
 
-## Terminal and access
+## Terminals, screens and access
 
 **Open a terminal** on a device's row opens a window titled with the
 device's name, running its user's shell on that device. The device may ask
@@ -117,6 +119,8 @@ the top of the window (brought forward, or reopened from the tray) asks
 **Allow once**, **Always allow** or **Deny**; unanswered, it is refused
 after a minute. While a device has a terminal open here, a strip names it
 with **End**, and the tray icon turns amber.
+
+**See its screen** (the screen button on a device's row) opens a window with the live screen of a device that shares it: a phone with **Share this phone's screen** on, or another computer with **Share this screen**. That device may ask its owner first; a phone asks every time. **Take control** asks for its mouse and keyboard, or for taps and typing on a phone. While you have control, what you type in the window goes to that device, Escape included, and **Just watch** gives control back. Closing the window ends the session. While the two devices can't connect directly, the bar says **Through** and the name of the device that passes the session on; it can't see the picture, but all of the session's data goes through it, up to 4.4 GB an hour in our tests with everything on the screen moving.
 
 **Share this screen** (Settings, Linux) lets your other devices ask to see this computer's screen. It is off until you turn it on, and your desktop then asks which screen to share. A device that wants to look asks first, in the same strip as a terminal does; under Access you can let a chosen device look without asking, but never every device at once. While one is watching, a strip names it with **Stop**, the tray icon turns amber, and a notification tells you when it starts. One device can watch at a time. On niri, Sway, Hyprland and other desktops with virtual mouse and keyboard support, a watching device can also ask to control the screen. That is a permission of its own, asked separately (**Control this screen** under Access, shown while sharing is on), because a device in control can do anything you can. The strip says when one is, with **Stop control**. On niri, its own shortcuts (Super and a key) work from the other device only if your user may write to `/dev/uinput`, as some distributions set up for game controllers. On GNOME and KDE devices can only look, for now. Sharing needs PipeWire and a desktop portal, which nearly every Wayland desktop has.
 
@@ -210,7 +214,8 @@ Linux):
 - `device/access.json`: the Access page, the rules for what each device
   may do to this computer (encrypted like the identity when a keyring is
   there). `device/terminal.log`: when each device opened and ended a
-  terminal here.
+  terminal here. `device/screen.log`: each screen session, here or on
+  another device: how long it lasted, its route and how much data it took.
 - `chats.json`: chat history, the newest 500 messages per conversation.
   Forget mesh deletes it. Like `transfers.json` and `members.json`, it is
   encrypted with the keyring's key when there is one, and owner-only.
@@ -296,7 +301,8 @@ data in `~/.local/share/noscat-desktop` and received files in
   counterpart of the upstream `noscat-ffi` crate's `mesh_*` functions.
 - `src/views/`: one module per tab: Devices, Chat, Files, Services (this
   computer's services, the mesh's, port forwards), Settings, and the mesh join flow; plus
-  the terminal window (`terminal.rs`).
+  the terminal window (`terminal.rs`) and the window for another device's
+  screen (`screen.rs`).
 - `src/state/control.rs`: terminals, access rules and access asks.
 - `src/state/suggest.rs` and `src/state/shared.rs`: the Services page's
   suggestions and shared names.
