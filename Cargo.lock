@@ -5705,7 +5705,7 @@ dependencies = [
 
 [[package]]
 name = "noscat-client"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "listeners",
  "noscat-core",
@@ -5724,7 +5724,7 @@ dependencies = [
 
 [[package]]
 name = "noscat-core"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "async-wsocket 0.17.0",
@@ -5764,7 +5764,7 @@ dependencies = [
 
 [[package]]
 name = "noscat-desktop"
-version = "0.11.1"
+version = "0.12.0"
 dependencies = [
  "alacritty_terminal",
  "anyhow",

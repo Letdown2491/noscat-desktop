@@ -22,7 +22,7 @@ no account and no root. With it you can:
   <img src="docs/services.png" width="49%" alt="The Services page before any are added: this computer's services with Add service, then the mesh's">
 </p>
 
-Status: early development. Version 0.11.0 runs Noscat 0.11.0.
+Status: early development. Version 0.12.0 runs Noscat 0.12.0.
 
 ## Install
 
