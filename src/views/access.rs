@@ -568,7 +568,7 @@ impl AccessView {
     fn services_tab(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
-        let (services, rules, devices) = {
+        let (services, rules, waits, devices) = {
             let s = self.session.read(cx);
             let me = s.my_npub.clone();
             let devices: Vec<(String, String)> = s
@@ -577,7 +577,13 @@ impl AccessView {
                 .filter(|d| Some(&d.npub) != me.as_ref())
                 .map(|d| (d.npub.clone(), d.display_name()))
                 .collect();
-            (s.services.clone(), s.control.service_rules.clone(), devices)
+            let waits: std::collections::BTreeMap<String, String> = s
+                .control
+                .name_waits
+                .iter()
+                .map(|(n, w)| (n.clone(), w.iter().map(|p| s.peer_name(p)).collect::<Vec<_>>().join(", ")))
+                .collect();
+            (s.services.clone(), s.control.service_rules.clone(), waits, devices)
         };
         if services.is_empty() {
             return crate::ui::empty_state(
@@ -637,10 +643,14 @@ impl AccessView {
                 }
                 rows.push(chips.into_any_element());
             }
+            if let Some(who) = waits.get(&svc.name) {
+                let text = format!("Every device sees this name until Noscat is updated on: {who}.");
+                rows.push(div().px_4().pb_3().child(muted_line(text, muted)).into_any_element());
+            }
             out = out.child(crate::ui::card(rows, theme.border, Some(theme.background)));
         }
         out = out.child(muted_line(
-            "Older devices that ask by port get the same rule. If a port could mean more than one service, they are refused.",
+            "A device sees only the names of services it may use. Older devices that ask by port get the same rule. If a port could mean more than one service, they are refused.",
             muted,
         ));
         out.into_any_element()

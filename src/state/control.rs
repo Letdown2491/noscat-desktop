@@ -90,6 +90,9 @@ pub struct ControlState {
     pub blocked: BTreeSet<String>,
     /// Who may use each of this computer's saved services (0.10.0).
     pub service_rules: BTreeMap<String, ServiceAccess>,
+    /// Services whose names every device sees until these devices, which
+    /// may use them, update to 0.12.0.
+    pub name_waits: BTreeMap<String, Vec<String>>,
     /// What the rules refused, newest first (Activity).
     pub refusals: Vec<AccessRefusal>,
     /// Forwards and files members have open here (Activity).
@@ -311,15 +314,22 @@ impl Session {
                     .into_iter()
                     .filter_map(|s| client.service_access(&s.name).ok().map(|r| (s.name, r)))
                     .collect();
+                let waits: BTreeMap<String, Vec<String>> = client
+                    .services()
+                    .into_iter()
+                    .filter_map(|s| client.service_name_waits(&s.name).ok().map(|w| (s.name, w)))
+                    .filter(|(_, w)| !w.is_empty())
+                    .collect();
                 let activity = (client.access_refusals(), client.open_streams());
-                (defaults, rules, custom, blocked, services, activity, client.mesh_stun())
+                (defaults, rules, custom, blocked, (services, waits), activity, client.mesh_stun())
             },
-            |s, (defaults, rules, custom, blocked, services, (refusals, open), stun), _| {
+            |s, (defaults, rules, custom, blocked, (services, waits), (refusals, open), stun), _| {
                 s.control.defaults = Some(defaults);
                 s.control.rules = rules;
                 s.control.custom = custom;
                 s.control.blocked = blocked;
                 s.control.service_rules = services;
+                s.control.name_waits = waits;
                 s.control.refusals = refusals;
                 s.control.open = open;
                 s.control.stun = stun;
