@@ -123,9 +123,3 @@ hwcodec-libvpx-src = "=0.1.0"
 [profile.release]
 lto = "thin"
 codegen-units = 1
-
-[patch.crates-io]
-# DEVELOPMENT of 0.12.0: the checkout beside this one. A release takes
-# noscat from crates.io again.
-noscat-client = { path = "../noscat/crates/noscat-client" }
-noscat-core = { path = "../noscat/crates/noscat-core" }

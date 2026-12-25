@@ -5706,6 +5706,8 @@ dependencies = [
 [[package]]
 name = "noscat-client"
 version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "147d1407781f70db6b45a739df565ca2d4c9570cbe8ecde534b9cde2cc31d61a"
 dependencies = [
  "listeners",
  "noscat-core",
@@ -5725,6 +5727,8 @@ dependencies = [
 [[package]]
 name = "noscat-core"
 version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e5cbce088c61f3a267e120cea478f9682e81dc7619958bfd2d45f8d157aeb81c"
 dependencies = [
  "anyhow",
  "async-wsocket 0.17.0",
@@ -5808,6 +5812,8 @@ dependencies = [
 [[package]]
 name = "noscat-fips-core"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe0a9bf5974ad1770f31d1c0754a50f1c6374c58580184451243aa627801cd11"
 dependencies = [
  "async-wsocket 0.13.2",
  "base64 0.22.1",
